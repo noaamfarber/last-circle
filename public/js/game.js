@@ -133,7 +133,7 @@ export class Game {
       }
       if (w[0] === 'sniper') this.R.fx.trail(muzzle, target);
     }
-    if (!this.scoped) this.R.fx.flash(muzzle, W.pellets > 1 ? 0.9 : 0.6);
+    if (!this.scoped) this.R.fx.flash(muzzle, W.pellets > 1 ? 0.9 : 0.6, target, false);
     this.R.muzzleLight.position.set(muzzle[0], muzzle[1], muzzle[2]); this.R.muzzleLight.intensity = 14;
     const rec = W.recoil * (me.ads ? 0.6 : 1) * (me.crouch ? 0.8 : 1);
     this.pitch = Math.min(1.25, this.pitch + rec * (0.75 + Math.random() * 0.5));
@@ -214,6 +214,19 @@ export class Game {
     };
   }
 
+  // normal of the world surface a bullet hit (for sparks / decals)
+  surfaceNormal(o, p) {
+    if (o) {
+      let dx = p[0] - o[0], dy = p[1] - o[1], dz = p[2] - o[2]; const d = Math.hypot(dx, dy, dz);
+      if (d > 0.05) {
+        dx /= d; dy /= d; dz /= d;
+        const st = Math.max(0, d - 1.0), h = raycast(this.W, o[0] + dx * st, o[1] + dy * st, o[2] + dz * st, dx, dy, dz, 2.0);
+        if (h) return [h.nx, h.ny, h.nz];
+        return [-dx, -dy, -dz];
+      }
+    }
+    return [0, 1, 0];
+  }
   /* ---------------- events ---------------- */
   posOf(id) { if (id === this.you) return [this.curPos.x, this.curPos.y, this.curPos.z]; const v = this.views.get(id); return v ? [v.root.position.x, v.root.position.y, v.root.position.z] : null; }
   onEvent(e) {
@@ -221,14 +234,14 @@ export class Game {
     switch (e.e) {
       case 'shot': {
         const impact = (p, own) => {
-          if (p[3] === 1) fx.burst([p[0], p[1], p[2]], 0xcfc6b3, own ? 6 : 4, 2.2, 0.08, 0.5, 6);
-          else if (p[3] >= 2) fx.burst([p[0], p[1], p[2]], 0xff5040, 5, 2.4, 0.07, 0.4, 7);
+          if (p[3] === 1) fx.impact(p, this.surfaceNormal(e.o, p), own);
+          else if (p[3] >= 2) { fx.burst([p[0], p[1], p[2]], 0xc8302a, 7, 2.6, 0.07, 0.45, 7); fx.burst([p[0], p[1], p[2]], 0x8a1c18, 4, 1.2, 0.16, 0.6, 3, 0.6); }
         };
         if (e.s === this.you) { for (const p of e.p) impact(p, true); break; }
         const v = this.views.get(e.s), muzzle = v && v.root.visible ? this.muzzleOf(e.s, e.k) : e.o;
         for (let i = 0; i < e.p.length; i += e.p.length > 1 ? 2 : 1) fx.tracer(muzzle, e.p[i], e.k);
         if (e.k === 'sniper') fx.trail(muzzle, e.p[0]);
-        if (v && v.root.visible) { fx.flash(muzzle, e.k === 'shotgun' ? 0.9 : 0.6); v.fire(); }
+        if (v && v.root.visible) { fx.flash(muzzle, e.k === 'shotgun' ? 0.9 : 0.6, e.p[0]); v.fire(); }
         for (const p of e.p) impact(p, false);
         A.gun(e.k, e.o, false);
         break;
@@ -258,13 +271,13 @@ export class Game {
       case 'iupd': { const it = this.items.get(e.id); if (it) it.n = e.n; break; }
       case 'copen': {
         const c = this.chests.get(e.id);
-        if (c) { c.open = true; this.R.chests.dirty = true; fx.burst([c.x, c.y + 0.7, c.z], c.supply ? 0x7fd3ff : 0xffd25a, 26, 3.5, 0.1, 0.9, 3); A.chest([c.x, c.y, c.z]); }
+        if (c) { c.open = true; this.R.chests.dirty = true; fx.burst([c.x, c.y + 0.7, c.z], c.supply ? 0x7fd3ff : 0xffd25a, 18, 3.5, 0.1, 0.9, 3); fx.sparkle([c.x, c.y + 0.6, c.z], c.supply ? 0x7fd3ff : 0xffc94a); A.chest([c.x, c.y, c.z]); }
         break;
       }
       case 'cadd': this.chests.set(e.c.id, Object.assign({}, e.c)); this.R.chests.dirty = true; fx.burst([e.c.x, e.c.y + 0.5, e.c.z], 0xd8dde3, 30, 5, 0.25, 1.2, 2); A.land([e.c.x, e.c.y, e.c.z]); break;
       case 'rl': if (e.s === this.you) A.reload(null, true); else { const p = this.posOf(e.s); if (p) A.reload(p, false); } break;
       case 'healed': A.healed(); H.pickup(`${MEDS[e.k].name} used`); break;
-      case 'land': { const p = this.posOf(e.s); if (p) fx.burst([p[0], p[1] + 0.1, p[2]], 0xc9b994, 14, 2.5, 0.22, 0.8, 2); if (e.s === this.you) A.land(null); break; }
+      case 'land': { const p = this.posOf(e.s); if (p) { fx.burst([p[0], p[1] + 0.1, p[2]], 0xc9b994, 10, 2.5, 0.22, 0.8, 2); fx.dust(p, 18, 1.8); } if (e.s === this.you) A.land(null); break; }
       case 'jump': if (e.s === this.you) { A.whoosh(); H.bigBanner('', 0); } break;
       case 'melee': if (e.s !== this.you) { const v = this.views.get(e.s); if (v) v.doPunch(); A.melee(this.posOf(e.s)); } break;
       case 'zc': H.banner('THE CIRCLE IS CLOSING', '#d9a6ff', 3.5); A.alarm(); break;
@@ -365,8 +378,11 @@ export class Game {
       v._hp = e[8]; v._sh = e[9]; v._alive = alive;
       if (alive && st === 'ground' && dist < 26 && Math.hypot(r.vx, r.vz) > 3 && !(flags & 16)) {
         v._step = (v._step || 0) - dt * Math.hypot(r.vx, r.vz) / 2.2;
-        if (v._step <= 0) { v._step = 1; this.audio.step([e[1], e[2], e[3]], !!(flags & 32)); }
+        if (v._step <= 0) { v._step = 1; this.audio.step([e[1], e[2], e[3]], !!(flags & 32)); if (flags & 32) this.R.fx.dust([e[1], e[2], e[3]], 3, 0.7); }
       }
+      const air = alive && st === 'ground' && !(flags & 1024);
+      if (v._air && !air && alive && st === 'ground' && dist < 60) this.R.fx.dust([e[1], e[2], e[3]], 8, 1);
+      v._air = air;
     }
     for (const [id, t] of this.dmgShown) if (now - t > 3000) this.dmgShown.delete(id);
     return target;
@@ -444,8 +460,10 @@ export class Game {
     A.loop('zone', outside ? 0.9 : 0);
     if (!this.dead && st === 'ground' && me.onGround) {
       const sp = Math.hypot(me.vx, me.vz);
-      if (sp > 1.5 && !me.crouch) { this.stepT -= dt * sp / 2.3; if (this.stepT <= 0) { this.stepT = 1; A.step(null, me.sprint); } }
+      if (sp > 1.5 && !me.crouch) { this.stepT -= dt * sp / 2.3; if (this.stepT <= 0) { this.stepT = 1; A.step(null, me.sprint); if (me.sprint) this.R.fx.dust([this.curPos.x, this.curPos.y, this.curPos.z], 3, 0.7); } }
+      if (this.wasAir) this.R.fx.dust([this.curPos.x, this.curPos.y, this.curPos.z], 8, 1);
     }
+    this.wasAir = !this.dead && st === 'ground' && !me.onGround;
   }
   spreadPx(w) {
     const me = this.me, W = WEAPONS[w[0]];

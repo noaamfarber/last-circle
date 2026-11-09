@@ -496,7 +496,7 @@ export function generateWorld(seed, opts = {}) {
   const R = makeRng(seed);
   const W = {
     seed, size: SIZE, boxes: [], vis: [], glass: [], cyls: [], trees: [], rocks: [], bushes: [], lamps: [], gables: [],
-    roads: [], fields: [], silos: [], fountains: [], cranes: [], pois: [], buildings: [], doors: [],
+    roads: [], fields: [], silos: [], fountains: [], cranes: [], pois: [], buildings: [], doors: [], cars: [], props: [],
     items: [], chests: [], river: null, grid: null, colliders: null, nav: null, nextItem: 1, nextChest: 1,
   };
   const occ = new Uint8Array(ON * ON);
@@ -535,6 +535,9 @@ export function generateWorld(seed, opts = {}) {
     else item({ kind, n: kind === 'b' ? R.int(3, 5) : 1 }, x, y, z);
   };
   const sideRot = s => (s === 'n' ? 0 : s === 's' ? 2 : s === 'w' ? 1 : 3);
+  // integer-only hash (exact on every JS engine) for visual variety without consuming the seeded RNG
+  const ih = (a, b, c = 0) => { let h = (Math.floor(a * 10) * 73856093) ^ (Math.floor(b * 10) * 19349663) ^ (c * 83492791); h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; return (h >>> 0) % 10007 / 10007; };
+  const prop = (k, x, z, r, y) => { const o = { k, x: r3(x), z: r3(z), r: r || 0 }; if (y) o.y = r3(y); W.props.push(o); return o; };
 
   /* ---------------- river ---------------- */
   {
@@ -627,11 +630,19 @@ export function generateWorld(seed, opts = {}) {
     if (doorPt) W.doors.push({ x: r3(doorPt[0]), z: r3(doorPt[1]) });
     occMark(x0 - 2, z0 - 2, x1 + 2, z1 + 2);
   };
-  const gable = (F, H, rc, wc) => {
+  const gable = (F, H, rc, wc, chim) => {
     F.bx(0, F.L, 0, F.S, H, H + 0.2, MAT.ROOF, rc);
     const gh = F.S * 0.36, q = F.rect(-0.35, F.L + 0.35, -0.35, F.S + 0.35);
     W.gables.push({ x0: r3(q[0]), z0: r3(q[1]), x1: r3(q[2]), z1: r3(q[3]), y: r3(H + 0.2), h: r3(gh), ax: F.alongX ? 'x' : 'z', c: rc, wc });
     for (let k = 0; k < 4; k++) { const hw = (F.S / 2) * (1 - (k + 0.5) / 4); F.bx(0, F.L, F.S / 2 - hw, F.S / 2 + hw, H + 0.2 + k * gh / 4, H + 0.2 + (k + 1) * gh / 4, MAT.ROOF, rc, true); }
+    if (chim) {
+      const q0 = F.rect(0, 0, 0, 0), hv = ih(q0[0], q0[1], 7), cl = F.L * (hv < 0.5 ? 0.22 + hv * 0.2 : 0.62 + (hv - 0.5) * 0.3), cs = F.S * (hv * 7 % 1 < 0.5 ? 0.3 : 0.7);
+      const top = H + 0.2 + gh + 0.55, cc = BRICKC[Math.floor(hv * 61) % BRICKC.length];
+      F.bx(cl - 0.36, cl + 0.36, cs - 0.36, cs + 0.36, H + 0.2, top, MAT.BRICK, cc);
+      F.vx(cl - 0.43, cl + 0.43, cs - 0.43, cs + 0.43, top, top + 0.12, MAT.CONCRETE, 0x8d8a85);
+      F.vx(cl - 0.13, cl + 0.13, cs - 0.13, cs + 0.13, top + 0.12, top + 0.42, MAT.METAL, 0x55595e);
+      F.vx(cl - 0.2, cl + 0.2, cs - 0.2, cs + 0.2, top + 0.42, top + 0.47, MAT.METAL, 0x55595e);
+    }
   };
 
   // Multi-room building with a hallway, staircases between floors and optional roof access
@@ -659,6 +670,86 @@ export function generateWorld(seed, opts = {}) {
       }
       return out;
     };
+    // ---- interior dressing (shapes come from RNG values already drawn; extra variety from ih) ----
+    const fabric = [0x5b6f8a, 0x8a5a4a, 0x6b7a4f, 0x9a8a72, 0x4f5560, 0x7a4f6b], books = [0x9c2f2f, 0x2f5f9c, 0x3f7a3f, 0xc9a23a, 0x5a3f7a, 0xd8d0c0, 0x2a2a2a, 0xb0603a];
+    const furniture = (l0, l1, s0, s1, fl, fh, col, f, bk, ra) => {
+      const hv = ih(l0 + x0, s0 + z0, f), mid = (l0 + l1) / 2, dark = shade(col, 0.6), winHit = bk.some(w => l1 > w.a - 0.1 && l0 < w.b + 0.1);
+      if (fh === 0.5) { // sofa
+        const fc = fabric[Math.floor(hv * 97) % fabric.length], fc2 = shade(fc, 1.12);
+        bx(l0, l1, s0, s1, fl, fl + 0.42, MAT.PLASTER, fc);
+        vx(l0, l1, s1 - 0.24, s1, fl + 0.42, fl + 0.88, MAT.PLASTER, fc);
+        vx(l0, l0 + 0.17, s0, s1 - 0.24, fl + 0.42, fl + 0.64, MAT.PLASTER, fc); vx(l1 - 0.17, l1, s0, s1 - 0.24, fl + 0.42, fl + 0.64, MAT.PLASTER, fc);
+        vx(l0 + 0.19, mid - 0.02, s0 + 0.03, s1 - 0.25, fl + 0.42, fl + 0.53, MAT.PLASTER, fc2); vx(mid + 0.02, l1 - 0.19, s0 + 0.03, s1 - 0.25, fl + 0.42, fl + 0.53, MAT.PLASTER, fc2);
+        vx(l0 + 0.25, l0 + 0.6, s1 - 0.36, s1 - 0.24, fl + 0.53, fl + 0.85, MAT.PLASTER, books[Math.floor(hv * 13) % books.length]);
+      } else if (fh === 0.75 && l1 - l0 > 1.65 && (f > 0 || o.type === 'cabin')) { // bed, headboard at l1
+        const bc = fabric[Math.floor(hv * 89) % fabric.length];
+        bx(l0, l1, s0, s1, fl, fl + 0.48, MAT.WOOD, col);
+        vx(l0 + 0.04, l1 - 0.06, s0 + 0.03, s1 - 0.03, fl + 0.3, fl + 0.5, MAT.PLASTER, 0xeeeae2);
+        vx(l0 + 0.02, l1 - 0.62, s0 - 0.01, s1 - 0.01, fl + 0.47, fl + 0.54, MAT.PLASTER, bc);
+        vx(l0 + 0.02, l1 - 0.62, s0 - 0.03, s0 + 0.01, fl + 0.22, fl + 0.54, MAT.PLASTER, bc);
+        vx(l1 - 0.52, l1 - 0.12, s0 + 0.1, s1 - 0.1, fl + 0.5, fl + 0.62, MAT.PLASTER, 0xf6f4ee);
+        vx(l1 - 0.06, l1, s0, s1, fl, fl + 1.0, MAT.WOOD, dark);
+      } else if (fh === 0.75) { // desk with a lamp and books
+        bx(l0, l1, s0, s1, fl + 0.7, fl + 0.76, MAT.WOOD, col);
+        for (const lx of [l0 + 0.03, l1 - 0.08]) for (const sx of [s0 + 0.03, s1 - 0.08]) vx(lx, lx + 0.05, sx, sx + 0.05, fl, fl + 0.7, MAT.WOOD, dark);
+        vx(l0 + 0.2, l0 + 0.5, s0 + 0.15, s0 + 0.45, fl + 0.76, fl + 0.79, MAT.TRIM, 0x2b2e33);
+        vx(l1 - 0.35, l1 - 0.25, s1 - 0.25, s1 - 0.15, fl + 0.76, fl + 1.1, MAT.METAL, 0x55595e);
+        vx(l1 - 0.42, l1 - 0.18, s1 - 0.32, s1 - 0.08, fl + 1.1, fl + 1.2, MAT.PAINT, 0xe8d8a8);
+        for (let k = 0; k < 3; k++) vx(mid - 0.15, mid + 0.12, s1 - 0.32, s1 - 0.08, fl + 0.76 + k * 0.05, fl + 0.8 + k * 0.05, MAT.PAINT, books[Math.floor(hv * 31 + k) % books.length]);
+      } else if (fh === 1.8 && !winHit) { // bookshelf or wardrobe
+        bx(l0, l1, s0, s1, fl, fl + 1.8, MAT.WOOD, col);
+        if (hv < 0.55) {
+          const n = 4, sh = 1.62 / n;
+          vx(l0 + 0.05, l1 - 0.05, s0 - 0.005, s0 + 0.01, fl + 0.08, fl + 1.72, MAT.TRIM, 0x1e1a16);
+          for (let k = 0; k < n; k++) {
+            const y = fl + 0.1 + k * sh;
+            vx(l0 + 0.04, l1 - 0.04, s0 - 0.02, s0 + 0.2, y - 0.02, y + 0.01, MAT.WOOD, col);
+            let lb = l0 + 0.07, q = 0;
+            while (lb < l1 - 0.2) { const w = 0.1 + ih(lb, y, q) * 0.22, hh = sh * (0.62 + ih(y, lb, q) * 0.28); if (ih(lb, q, k) > 0.12) vx(lb, Math.min(l1 - 0.07, lb + w), s0 - 0.015, s0 + 0.18, y + 0.01, y + 0.01 + hh, MAT.PAINT, books[Math.floor(ih(q, y, lb) * 8) % books.length]); lb += w + 0.01; q++; }
+          }
+        } else {
+          vx(mid - 0.008, mid + 0.008, s0 - 0.012, s0, fl + 0.06, fl + 1.76, MAT.TRIM, dark);
+          for (const hx of [mid - 0.09, mid + 0.06]) vx(hx, hx + 0.03, s0 - 0.04, s0, fl + 0.95, fl + 1.15, MAT.METAL, 0xc9b27a);
+          vx(l0 - 0.02, l1 + 0.02, s0 - 0.02, s1, fl + 1.8, fl + 1.86, MAT.WOOD, dark);
+        }
+      } else { // kitchen counter / dresser
+        const kitchen = fh === 0.9 && f === 0, cab = kitchen ? [0xe8e4dc, 0x5f7a6a, 0x3f4a5a, 0xc9b9a0][Math.floor(hv * 4)] : col;
+        bx(l0, l1, s0, s1, fl, fl + 0.86, MAT.WOOD, cab);
+        vx(l0 - 0.02, l1 + 0.02, s0 - 0.04, s1, fl + 0.86, fl + 0.91, kitchen ? MAT.CONCRETE : MAT.WOOD, kitchen ? 0x6b6e72 : shade(col, 0.8));
+        const n = Math.max(2, Math.round((l1 - l0) / 0.5));
+        for (let k = 1; k < n; k++) { const lx = l0 + (k * (l1 - l0)) / n; vx(lx - 0.006, lx + 0.006, s0 - 0.012, s0, fl + 0.08, fl + 0.82, MAT.TRIM, shade(cab, 0.55)); }
+        for (let k = 0; k < n; k++) { const lx = l0 + ((k + 0.5) * (l1 - l0)) / n; vx(lx - 0.07, lx + 0.07, s0 - 0.035, s0, fl + 0.7, fl + 0.73, MAT.METAL, 0xb8bcc2); }
+        vx(l0 + 0.02, l1 - 0.02, s0 - 0.001, s0 + 0.04, fl, fl + 0.08, MAT.TRIM, 0x222222);
+        if (kitchen) {
+          vx(mid - 0.3, mid + 0.3, s0 + 0.12, s1 - 0.12, fl + 0.905, fl + 0.915, MAT.METAL, 0x9aa0a6);
+          vx(mid - 0.03, mid + 0.03, s1 - 0.1, s1 - 0.04, fl + 0.91, fl + 1.2, MAT.METAL, 0xc0c4c8);
+          vx(mid - 0.03, mid + 0.03, s1 - 0.25, s1 - 0.04, fl + 1.16, fl + 1.2, MAT.METAL, 0xc0c4c8);
+          if (!winHit) {
+            vx(l0, l1, s1 - 0.36, s1, fl + 1.45, fl + 2.15, MAT.WOOD, cab);
+            for (let k = 1; k < n; k++) { const lx = l0 + (k * (l1 - l0)) / n; vx(lx - 0.006, lx + 0.006, s1 - 0.372, s1 - 0.36, fl + 1.48, fl + 2.12, MAT.TRIM, shade(cab, 0.55)); }
+          }
+          if (l0 - 0.72 > ra + 1.6) { bx(l0 - 0.72, l0 - 0.04, s1 - 0.68, s1, fl, fl + 1.85, MAT.PAINT, 0xe9ecef); vx(l0 - 0.68, l0 - 0.08, s1 - 0.69, s1 - 0.68, fl + 1.2, fl + 1.21, MAT.TRIM, 0x8a8f95); vx(l0 - 0.14, l0 - 0.1, s1 - 0.72, s1 - 0.69, fl + 0.8, fl + 1.6, MAT.METAL, 0xb8bcc2); }
+        } else if (!winHit) {
+          vx(l0 + 0.15, l0 + 0.4, s0 + 0.15, s0 + 0.35, fl + 0.91, fl + 1.12, MAT.PAINT, books[Math.floor(hv * 17) % books.length]);
+          vx(l1 - 0.5, l1 - 0.2, s1 - 0.06, s1, fl + 1.3, fl + 1.7, MAT.WOOD, 0x3a2a1c); vx(l1 - 0.47, l1 - 0.23, s1 - 0.07, s1 - 0.06, fl + 1.33, fl + 1.67, MAT.PAINT, 0x9fb8c8);
+        }
+      }
+    };
+    const dressRoom = (ra, rb, fl, f, ri, hdoor) => {
+      const hv = ih(ra + x0 * 3, fl + z0 * 3, ri), rw = rb - ra;
+      if (hv < 0.72 && rw > 2.6) { // rug
+        const rc = [0x8a3f3f, 0x3f5a7a, 0x7a6a4a, 0x5a4a6b, 0x4f6b5a, 0xa0703a][Math.floor(hv * 113) % 6], s0 = rs0 + 0.9, s1 = rs1 - 1.35;
+        if (s1 - s0 > 1.2) { vx(ra + 0.8, rb - 0.8, s0, s1, fl + 0.004, fl + 0.014, MAT.PLASTER, shade(rc, 0.7)); vx(ra + 0.95, rb - 0.95, s0 + 0.15, s1 - 0.15, fl + 0.006, fl + 0.016, MAT.PLASTER, rc); }
+      }
+      if (hdoor && hv > 0.2) { // framed picture on the hallway wall, beside the door
+        const c = (hdoor.a + hdoor.b) / 2, pl = c + 1.25 < rb - 0.5 ? c + 1.25 : c - 1.25 > ra + 0.5 ? c - 1.25 : -1;
+        if (pl > 0) {
+          const pw = 0.3 + hv * 0.2, ph = 0.22 + hv * 0.14, y = fl + 1.6;
+          vx(pl - pw, pl + pw, rs0, rs0 + 0.03, y - ph, y + ph, MAT.WOOD, 0x3a2a1c);
+          vx(pl - pw + 0.05, pl + pw - 0.05, rs0 + 0.03, rs0 + 0.035, y - ph + 0.05, y + ph - 0.05, MAT.PAINT, [0x6a8fb0, 0xc9a86a, 0x7aa07a, 0xb0706a, 0xd8cbb0][Math.floor(hv * 71) % 5]);
+        }
+      }
+    };
     const cutAvoid = cuts.map(c => [c - 0.3, c + T + 0.3]);
     const hallAvoid = [[T + HW - 0.3, T + HW + T + 0.3]];
     for (let f = 0; f < floors; f++) {
@@ -667,6 +758,17 @@ export function generateWorld(seed, opts = {}) {
       const fr = wins(0.3, L - 0.3, f === 0 ? [[dOp.a, dOp.b]] : [], fy);
       if (f === 0) fr.push(dOp);
       lwall(0, L, 0, T, fy, top, fr, wm, wc, true);
+      if (f > 0 && (o.type === 'apartment' || o.type === 'tower')) fr.forEach((w, k) => {
+        if ((k + f) % 2) return;
+        const a = w.a - 0.4, b = w.b + 0.4, sc = shade(wc, 0.85), rc = 0x2c3036;
+        vx(a, b, -1.05, 0, fy - 0.1, fy + 0.07, MAT.CONCRETE, sc);
+        vx(a, b, -1.05, -0.98, fy + 0.95, fy + 1.0, MAT.TRIM, rc);
+        for (const e of [a, b - 0.05]) vx(e, e + 0.05, -1.05, 0, fy + 0.95, fy + 1.0, MAT.TRIM, rc);
+        const n = Math.round((b - a) / 0.13);
+        for (let q = 0; q <= n; q++) { const x = a + 0.02 + (q * (b - a - 0.04)) / n; vx(x - 0.012, x + 0.012, -1.03, -1.0, fy + 0.07, fy + 0.95, MAT.TRIM, rc); }
+        for (const e of [a + 0.02, b - 0.02]) for (let q = 1; q < 7; q++) { const sv = -1.03 + q * 0.145; vx(e - 0.012, e + 0.012, sv - 0.012, sv + 0.012, fy + 0.07, fy + 0.95, MAT.TRIM, rc); }
+        if (ih(a + x0, fy + z0) < 0.45) { vx(a + 0.15, a + 0.5, -0.9, -0.55, fy + 0.07, fy + 0.4, MAT.PAINT, 0xa0522d); vx(a + 0.12, a + 0.53, -0.93, -0.52, fy + 0.4, fy + 0.7, MAT.GRASS, 0x4f8a3a); }
+      });
       const bOp = { a: back - 0.7, b: back + 0.7, y0: fy, y1: fl + DH };
       const bk = wins(0.3, L - 0.3, f === 0 && backRoom >= 0 ? cutAvoid.concat([[bOp.a, bOp.b]]) : cutAvoid, fy);
       if (f === 0 && backRoom >= 0) bk.push(bOp);
@@ -698,8 +800,9 @@ export function generateWorld(seed, opts = {}) {
         const hasBack = f === 0 && ri === backRoom;
         if (!hasBack && R.chance(0.7)) {
           const fw = R.range(1.2, 2.0), fd = R.range(0.6, 0.9), fh = R.pick([0.75, 0.5, 1.8, 0.9]), l1 = rb - 0.15, l0 = l1 - fw;
-          if (l0 > ra + 1.6) bx(l0, l1, Sd - T - fd, Sd - T, fl, fl + fh, MAT.WOOD, R.pick(FURNC));
+          if (l0 > ra + 1.6) furniture(l0, l1, Sd - T - fd, Sd - T, fl, fh, R.pick(FURNC), f, bk, ra);
         }
+        dressRoom(ra, rb, fl, f, ri, hwOps[ri]);
         if (R.chance(o.chestP === undefined ? 0.1 : o.chestP)) { const p = pt(ra + 0.85, Sd - T - 0.55); chest(p[0], fl, p[1], sideRot(o.side)); }
         const n = R.chance(o.lootP === undefined ? 0.75 : o.lootP) ? (R.chance(0.3) ? 2 : 1) : 0;
         for (let k = 0; k < n; k++) { const p = pt(R.range(ra + 0.8, rb - 0.8), R.range(rs0 + 0.7, rs1 - 1.2)); loot(p[0], fl, p[1], o.q || 0); }
@@ -731,7 +834,7 @@ export function generateWorld(seed, opts = {}) {
       } else bx(0, L, 0, Sd, H, rt, MAT.CONCRETE, rc);
       bx(0, L, 0, 0.25, rt, rt + 1.0, wm, wc); bx(0, L, Sd - 0.25, Sd, rt, rt + 1.0, wm, wc);
       bx(0, 0.25, 0.25, Sd - 0.25, rt, rt + 1.0, wm, wc); bx(L - 0.25, L, 0.25, Sd - 0.25, rt, rt + 1.0, wm, wc);
-    } else gable(F, H, o.rc, wc);
+    } else gable(F, H, o.rc, wc, true);
     finishBuilding(x0, z0, x1, z1, H, o.type || 'house', pt(door, -1.6));
   }
 
@@ -808,9 +911,8 @@ export function generateWorld(seed, opts = {}) {
     b(-2.15, 2.15, -0.9, 0.9, 0.32, 1.12, MAT.PAINT, c);
     b(-1.15, 0.95, -0.78, 0.78, 1.12, 1.6, MAT.TRIM, 0x27323b);
     b(-1.05, 0.85, -0.8, 0.8, 1.6, 1.68, MAT.PAINT, c);
-    for (const sl of [-1.35, 1.35]) for (const sw of [-0.82, 0.82]) v(sl - 0.36, sl + 0.36, sw - 0.15, sw + 0.15, 0, 0.7, MAT.TRIM, 0x1b1b1b);
-    v(2.15, 2.2, -0.75, -0.45, 0.75, 0.95, MAT.PAINT, 0xfff5c0); v(2.15, 2.2, 0.45, 0.75, 0.75, 0.95, MAT.PAINT, 0xfff5c0);
-    v(-2.2, -2.15, -0.75, -0.45, 0.8, 0.95, MAT.PAINT, 0xd02020); v(-2.2, -2.15, 0.45, 0.75, 0.8, 0.95, MAT.PAINT, 0xd02020);
+    for (let i = W.boxes.length - 3; i < W.boxes.length; i++) W.boxes[i].hid = 1; // drawn by the client car model
+    W.cars.push({ x: r3(x), z: r3(z), a: alongX ? 1 : 0, c, v: Math.floor(ih(x, z) * 3) });
   };
   const container = (x, z, alongX, y, c) => {
     const l = 3.03, w = 1.22;
@@ -837,6 +939,40 @@ export function generateWorld(seed, opts = {}) {
   };
   const lampsAround = (x0, z0, x1, z1) => { W.lamps.push({ x: r3(x0 + 1), z: r3(z0 + 1) }, { x: r3(x1 - 1), z: r3(z0 + 1) }, { x: r3(x0 + 1), z: r3(z1 - 1) }, { x: r3(x1 - 1), z: r3(z1 - 1) }); };
   const houseColors = () => (R.chance(0.35) ? { wm: MAT.BRICK, wc: R.pick(BRICKC) } : { wm: MAT.PLASTER, wc: R.pick(PLASTER) });
+  // picket fence around a lot, open on the street side (thin hidden collider + visual pickets)
+  const fence = (x0, z0, x1, z1, open) => {
+    const white = ih(x0, z0, 3) < 0.55, pc = white ? 0xefebe2 : 0x9a7a55, H = 0.95;
+    const run = (ax, a0, a1, c) => {
+      const L = a1 - a0, seg = (p0, p1, y0, y1, w, m, col) => (ax === 'x' ? vis(p0, y0, c - w, p1, y1, c + w, m, col) : vis(c - w, y0, p0, c + w, y1, p1, m, col));
+      if (ax === 'x') box(a0, 0, c - 0.05, a1, H, c + 0.05, MAT.WOOD, pc, true); else box(c - 0.05, 0, a0, c + 0.05, H, a1, MAT.WOOD, pc, true);
+      for (const y of [0.3, 0.72]) seg(a0, a1, y, y + 0.08, 0.025, MAT.WOOD, pc);
+      const np = Math.max(1, Math.round(L / 2.2));
+      for (let k = 0; k <= np; k++) { const p = a0 + (k * L) / np; seg(Math.max(a0, p - 0.06), Math.min(a1, p + 0.06), 0, H + 0.1, 0.06, MAT.WOOD, pc); }
+      const n = Math.round(L / 0.2);
+      for (let k = 0; k < n; k++) { const p = a0 + ((k + 0.5) * L) / n; seg(p - 0.04, p + 0.04, 0.05, H - (k % 2) * 0.04, 0.045, MAT.WOOD, pc); }
+    };
+    if (open !== 'n') run('x', x0, x1, z0); if (open !== 's') run('x', x0, x1, z1);
+    if (open !== 'w') run('z', z0 + 0.06, z1 - 0.06, x0); if (open !== 'e') run('z', z0 + 0.06, z1 - 0.06, x1);
+  };
+  const streetProps = (x0, z0, x1, z1, i, j, type) => {
+    const B2 = (x1 - x0) / 2;
+    // benches + bins along the north / south sidewalks
+    for (const [zz, r] of [[z0 + 1.0, 0], [z1 - 1.0, 2]]) {
+      const bxm = x0 + B2 - 4;
+      box(bxm - 0.8, 0, zz - 0.28, bxm + 0.8, 0.85, zz + 0.28, MAT.WOOD, 0x7a5a3a, true);
+      prop('bench', bxm, zz, r);
+      cyl(x0 + B2 + 4, zz, 0.3, 0, 1.0); prop('bin', x0 + B2 + 4, zz, r);
+    }
+    cyl(x0 + 1.0, z0 + 6.5, 0.17, 0, 0.78); prop('hydrant', x0 + 1.0, z0 + 6.5, 1);
+    cyl(x1 - 1.0, z1 - 6.5, 0.17, 0, 0.78); prop('hydrant', x1 - 1.0, z1 - 6.5, 3);
+    for (const [px, pz, r] of [[x0 + 0.6, z0 + 3.6, 1], [x1 - 0.6, z1 - 3.6, 3], [x1 - 3.6, z0 + 0.6, 0], [x0 + 3.6, z1 - 0.6, 2]]) { cyl(px, pz, 0.13, 0, 4.7); prop('tlight', px, pz, r); }
+    if ((i + j) % 2 === 0 && type !== 'park') {
+      const zc = z0 + B2;
+      box(x0 + 1.55, 0, zc - 1.6, x0 + 1.65, 2.3, zc + 1.6, MAT.METAL, 0x55595e, true);
+      box(x0 + 0.2, 2.35, zc - 1.7, x0 + 1.8, 2.5, zc + 1.7, MAT.METAL, 0x55595e, true);
+      prop('bus', x0 + 1.0, zc, 1);
+    }
+  };
 
   /* ---------------- cities ---------------- */
   const cityNames = R.shuffle(CITY_NAMES);
@@ -854,6 +990,7 @@ export function generateWorld(seed, opts = {}) {
       const x0 = cx0 + S + i * (B + S), z0 = cz0 + S + j * (B + S), x1 = x0 + B, z1 = z0 + B, type = types[j * NB + i];
       box(x0, 0, z0, x1, 0.06, z1, MAT.PAVE, 0xb3aea5);
       lampsAround(x0, z0, x1, z1);
+      streetProps(x0, z0, x1, z1, i, j, type);
       const ix0 = x0 + 2.5, iz0 = z0 + 2.5, ix1 = x1 - 2.5, iz1 = z1 - 2.5, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
       if (type === 'apartments' || type === 'mixed') {
         const c = houseColors();
@@ -868,6 +1005,7 @@ export function generateWorld(seed, opts = {}) {
       } else if (type === 'houses') {
         for (const [lx, lz, sd] of [[ix0, iz0, 'n'], [ix0 + 14.5, iz0, 'n'], [ix0, iz1 - 14.5, 's'], [ix0 + 14.5, iz1 - 14.5, 's']]) {
           box(lx + 0.3, 0.06, lz + 0.3, lx + 14.2, 0.07, lz + 14.2, MAT.GRASS, 0x6c9a48);
+          fence(lx + 0.35, lz + 0.35, lx + 14.15, lz + 14.15, sd);
           const hc = houseColors(), hz0 = sd === 'n' ? lz + 1.5 : lz + 14.5 - 1.5 - 9;
           hall(lx + 1.75, hz0, lx + 12.75, hz0 + 9, { side: sd, floors: R.int(1, 2), wm: hc.wm, wc: hc.wc, roof: 'gable', rc: R.pick(ROOFC), type: 'house', chestP: 0.15 });
           const by = sd === 'n' ? lz + 12.6 : lz + 1.9;
@@ -957,6 +1095,7 @@ export function generateWorld(seed, opts = {}) {
       if (!occFree(hx0 - 0.5, hz0 - 0.5, hx0 + 9.5, hz0 + 11.5) || nearRiver(hx0, hz0, hx0 + 9, hz0 + 11, 8)) return;
       const hc = houseColors();
       box(hx0 - 1.5, 0, hz0 - 1.5, hx0 + 10.5, 0.05, hz0 + 12.5, MAT.GRASS, 0x6c9a48);
+      fence(hx0 - 1.45, hz0 - 1.45, hx0 + 10.45, hz0 + 12.45, sd < 0 ? 'e' : 'w');
       hall(hx0, hz0, hx0 + 9, hz0 + 11, { side: sd < 0 ? 'e' : 'w', floors: R.int(1, 2), wm: hc.wm, wc: hc.wc, roof: 'gable', rc: R.pick(ROOFC), type: 'house', chestP: 0.18 });
       W.bushes.push({ x: r3(sd < 0 ? hx0 - 0.6 : hx0 + 9.6), z: r3(zc + R.range(-4, 4)), r: 1.3 });
       made++;
