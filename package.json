@@ -1,0 +1,16 @@
+{
+  "name": "last-circle",
+  "version": "1.0.0",
+  "description": "Last Circle — a 3D third-person battle royale for the browser with real multiplayer and optional bots",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "license": "UNLICENSED",
+  "private": true,
+  "dependencies": {
+    "three": "^0.187.0",
+    "ws": "^8.22.2"
+  }
+}
