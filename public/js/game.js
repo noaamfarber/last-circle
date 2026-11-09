@@ -331,6 +331,7 @@ export class Game {
       }
     }
     this.updateCamera(dt, rp, camTarget);
+    if (mv && this.camClose && !this.dead) mv.root.visible = false;
     this.computeAim(rp);
     // world dynamics
     if (this.zone) { const z = this.zone; R.updateZone({ x: z[0], z: z[1], r: z[2], tx: z[3], tz: z[4], tr: z[5], state: z[6] }); }
@@ -340,6 +341,8 @@ export class Game {
     const outside = mi && mi.al && !mi.iz && me.state !== 'plane';
     R.scene.fog.color.lerp(outside ? new THREE.Color(0x8a5ab8) : R.fogBase, 1 - Math.exp(-3 * dt));
     R.scene.fog.near = outside ? 30 : 170;
+    this.tintA = (this.tintA || 0) + ((outside ? 1 : 0) - (this.tintA || 0)) * (1 - Math.exp(-3 * dt));
+    R.setTint(0.5, 0.26, 0.78, this.tintA * 0.2);
     this.updateAudio(dt, rp, outside);
     this.updateHud(dt, rp, outside);
     R.frame(dt, R.camera.position, this.dead && camTarget ? camTarget : rp);
@@ -370,6 +373,7 @@ export class Game {
   }
   updateCamera(dt, rp, specT) {
     const cam = this.R.camera, me = this.me, W = this.W;
+    this.camClose = false;
     let x = rp.x, y = rp.y, z = rp.z, state = me.state, yaw = this.yaw, pitch = this.pitch, crouch = me.crouch;
     if (this.dead && specT) { x = specT.x; y = specT.y; z = specT.z; state = specT.st; crouch = specT.crouch; yaw = this.yaw; pitch = this.pitch; }
     const fwd = dirFromYawPitch(yaw, pitch), right = [Math.cos(yaw), 0, -Math.sin(yaw)];
@@ -390,11 +394,17 @@ export class Game {
       this.eyeS += ((crouch ? 1.12 : 1.58) - this.eyeS) * (1 - Math.exp(-12 * dt));
       const px = x, py = y + this.eyeS + 0.12, pz = z;
       const back = air ? 7.5 : ads ? 1.7 : 2.9, side = air ? 0 : ads ? 0.7 : 0.74, up = air ? 1.8 : 0.26;
-      let dx = right[0] * side - fwd[0] * back, dy = up - fwd[1] * back, dz = right[2] * side - fwd[2] * back;
-      const len = Math.hypot(dx, dy, dz); dx /= len; dy /= len; dz /= len;
-      const hit = raycast(W, px, py, pz, dx, dy, dz, len + 0.3);
-      const t = hit ? Math.max(0.15, hit.t - 0.3) : len;
-      cam.position.set(px + dx * t, py + dy * t, pz + dz * t);
+      // 1) slide over the shoulder (collision-checked), 2) pull back from there (collision-checked)
+      let sx = px, sy = py + up, sz = pz;
+      if (side > 0) {
+        const hs = raycast(W, px, py, pz, right[0], 0, right[2], side + 0.3);
+        const s = hs ? Math.max(0, hs.t - 0.3) : side;
+        sx += right[0] * s; sz += right[2] * s;
+      }
+      const hb = raycast(W, sx, sy, sz, -fwd[0], -fwd[1], -fwd[2], back + 0.3);
+      const t = hb ? Math.max(0.12, hb.t - 0.3) : back;
+      cam.position.set(sx - fwd[0] * t, sy - fwd[1] * t, sz - fwd[2] * t);
+      this.camClose = Math.hypot(cam.position.x - px, cam.position.y - py, cam.position.z - pz) < 0.85;
       if (cam.position.y < -0.2 && Math.abs(x - 360) < 999) cam.position.y = Math.max(cam.position.y, py - 0.2);
       cam.lookAt(cam.position.x + fwd[0], cam.position.y + fwd[1], cam.position.z + fwd[2]);
       if (ads) fovT *= 0.72;

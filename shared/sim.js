@@ -56,7 +56,7 @@ export const ZONE = [
   { wait: 20, shrink: 20, r: 6,   dps: 15 },
 ];
 export const STATES = ['plane', 'sky', 'glide', 'ground', 'dead'];
-export const MAT = { PLASTER: 0, BRICK: 1, CONCRETE: 2, WOOD: 3, ROOF: 4, METAL: 5, TRIM: 6, PAINT: 7, ASPHALT: 8, GRASS: 9, CROP: 10, PAVE: 11, DIRT: 12 };
+export const MAT = { PLASTER: 0, BRICK: 1, CONCRETE: 2, WOOD: 3, ROOF: 4, METAL: 5, TRIM: 6, PAINT: 7, ASPHALT: 8, GRASS: 9, CROP: 10, PAVE: 11, DIRT: 12, LIGHT: 13 };
 
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export function angDiff(a, b) { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return d; }
@@ -495,7 +495,7 @@ function pieces(a, b, y0, y1, ops) {
 export function generateWorld(seed, opts = {}) {
   const R = makeRng(seed);
   const W = {
-    seed, size: SIZE, boxes: [], vis: [], cyls: [], trees: [], rocks: [], bushes: [], lamps: [], gables: [],
+    seed, size: SIZE, boxes: [], vis: [], glass: [], cyls: [], trees: [], rocks: [], bushes: [], lamps: [], gables: [],
     roads: [], fields: [], silos: [], fountains: [], cranes: [], pois: [], buildings: [], doors: [],
     items: [], chests: [], river: null, grid: null, colliders: null, nav: null, nextItem: 1, nextChest: 1,
   };
@@ -586,17 +586,42 @@ export function generateWorld(seed, opts = {}) {
   bridge(fb1, 2.2, false); bridge(fb2, 2.2, false);
 
   /* ---------------- building generators ---------------- */
-  function frame(x0, z0, x1, z1, side) {
+  function frame(x0, z0, x1, z1, side, fc) {
     const alongX = side === 'n' || side === 's';
     const L = alongX ? x1 - x0 : z1 - z0, Sd = alongX ? z1 - z0 : x1 - x0;
     const rect = (l0, l1, s0, s1) => side === 'n' ? [x0 + l0, z0 + s0, x0 + l1, z0 + s1] : side === 's' ? [x0 + l0, z1 - s1, x0 + l1, z1 - s0] : side === 'w' ? [x0 + s0, z0 + l0, x0 + s1, z0 + l1] : [x1 - s1, z0 + l0, x1 - s0, z0 + l1];
     const bx = (l0, l1, s0, s1, y0, y1, m, c, hid) => { const q = rect(l0, l1, s0, s1); return box(q[0], y0, q[1], q[2], y1, q[3], m, c, hid); };
     const vx = (l0, l1, s0, s1, y0, y1, m, c) => { const q = rect(l0, l1, s0, s1); vis(q[0], y0, q[1], q[2], y1, q[3], m, c); };
     const pt = (l, s) => { const q = rect(l, l, s, s); return [q[0], q[1]]; };
-    const lwall = (la, lb, s0, s1, y0, y1, ops, m, c) => { for (const p of pieces(la, lb, y0, y1, ops)) bx(p[0], p[1], s0, s1, p[2], p[3], m, c); };
-    const swall = (sa, sb, l0, l1, y0, y1, ops, m, c) => { for (const p of pieces(sa, sb, y0, y1, ops)) bx(l0, l1, p[0], p[1], p[2], p[3], m, c); };
+    const glass = (l0, l1, s0, s1, y0, y1) => { const q = rect(l0, l1, s0, s1); W.glass.push({ x0: r3(q[0]), y0: r3(y0), z0: r3(q[1]), x1: r3(q[2]), y1: r3(y1), z1: r3(q[3]) }); };
+    const fcol = fc || 0xf0ede6, J = 0.07;
+    // window / door dressing (visual only): frames, sills, mullions, glass
+    const mullions = (a, b, cb) => { const n = b - a < 2.2 ? 2 : Math.floor((b - a) / 1.1); for (let k = 1; k < n; k++) cb(a + (k * (b - a)) / n); };
+    const openL = (o, s0, s1, fy) => {
+      const win = o.y0 > fy + 0.3, sm = (s0 + s1) / 2;
+      vx(o.a, o.a + J, s0 - 0.03, s1 + 0.03, o.y0, o.y1, MAT.TRIM, fcol); vx(o.b - J, o.b, s0 - 0.03, s1 + 0.03, o.y0, o.y1, MAT.TRIM, fcol);
+      vx(o.a, o.b, s0 - 0.03, s1 + 0.03, o.y1 - J, o.y1, MAT.TRIM, fcol);
+      if (!win) return;
+      vx(o.a - 0.08, o.b + 0.08, s0 - 0.1, s1 + 0.1, o.y0 - 0.06, o.y0 + 0.03, MAT.TRIM, fcol);
+      mullions(o.a, o.b, c => vx(c - 0.03, c + 0.03, sm - 0.04, sm + 0.04, o.y0, o.y1, MAT.TRIM, fcol));
+      if (o.y1 - o.y0 > 1.6) vx(o.a, o.b, sm - 0.04, sm + 0.04, (o.y0 + o.y1) / 2 - 0.03, (o.y0 + o.y1) / 2 + 0.03, MAT.TRIM, fcol);
+      glass(o.a, o.b, sm - 0.02, sm + 0.02, o.y0, o.y1);
+    };
+    const openS = (o, l0, l1, fy) => {
+      const win = o.y0 > fy + 0.3, lm = (l0 + l1) / 2;
+      vx(l0 - 0.03, l1 + 0.03, o.a, o.a + J, o.y0, o.y1, MAT.TRIM, fcol); vx(l0 - 0.03, l1 + 0.03, o.b - J, o.b, o.y0, o.y1, MAT.TRIM, fcol);
+      vx(l0 - 0.03, l1 + 0.03, o.a, o.b, o.y1 - J, o.y1, MAT.TRIM, fcol);
+      if (!win) return;
+      vx(l0 - 0.1, l1 + 0.1, o.a - 0.08, o.b + 0.08, o.y0 - 0.06, o.y0 + 0.03, MAT.TRIM, fcol);
+      mullions(o.a, o.b, c => vx(lm - 0.04, lm + 0.04, c - 0.03, c + 0.03, o.y0, o.y1, MAT.TRIM, fcol));
+      if (o.y1 - o.y0 > 1.6) vx(lm - 0.04, lm + 0.04, o.a, o.b, (o.y0 + o.y1) / 2 - 0.03, (o.y0 + o.y1) / 2 + 0.03, MAT.TRIM, fcol);
+      glass(lm - 0.02, lm + 0.02, o.a, o.b, o.y0, o.y1);
+    };
+    const lwall = (la, lb, s0, s1, y0, y1, ops, m, c, ext) => { for (const p of pieces(la, lb, y0, y1, ops)) bx(p[0], p[1], s0, s1, p[2], p[3], m, c); if (ext) for (const o of ops) openL(o, s0, s1, y0); };
+    const swall = (sa, sb, l0, l1, y0, y1, ops, m, c, ext) => { for (const p of pieces(sa, sb, y0, y1, ops)) bx(l0, l1, p[0], p[1], p[2], p[3], m, c); if (ext) for (const o of ops) openS(o, l0, l1, y0); };
     return { alongX, L, S: Sd, rect, bx, vx, pt, lwall, swall };
   }
+  const shade = (c, k) => (Math.min(255, Math.floor(((c >> 16) & 255) * k)) << 16) | (Math.min(255, Math.floor(((c >> 8) & 255) * k)) << 8) | Math.min(255, Math.floor((c & 255) * k));
   const finishBuilding = (x0, z0, x1, z1, h, type, doorPt) => {
     W.buildings.push({ x0: r3(x0), z0: r3(z0), x1: r3(x1), z1: r3(z1), h: r3(h), type });
     if (doorPt) W.doors.push({ x: r3(doorPt[0]), z: r3(doorPt[1]) });
@@ -611,7 +636,7 @@ export function generateWorld(seed, opts = {}) {
 
   // Multi-room building with a hallway, staircases between floors and optional roof access
   function hall(x0, z0, x1, z1, o) {
-    const F = frame(x0, z0, x1, z1, o.side), { L, bx, pt, lwall, swall } = F, Sd = F.S;
+    const F = frame(x0, z0, x1, z1, o.side, o.wm === MAT.CONCRETE || o.wm === MAT.WOOD ? 0x3b3f45 : 0xf2efe8), { L, bx, vx, pt, lwall, swall } = F, Sd = F.S;
     const T = 0.3, HW = 2.6, FB = 1.3, RUN = 4.2, NS = 12, APP = 1.1, DW = 1.4, DH = 2.35;
     const floors = o.floors, H = floors * FH, wm = o.wm, wc = o.wc, ic = o.ic || 0xe9e4da, fc = o.fc || R.pick(WOODF);
     const rs0 = T + HW + T, rs1 = Sd - T;
@@ -641,13 +666,13 @@ export function generateWorld(seed, opts = {}) {
       const dOp = { a: door - DW / 2, b: door + DW / 2, y0: fy, y1: fl + DH };
       const fr = wins(0.3, L - 0.3, f === 0 ? [[dOp.a, dOp.b]] : [], fy);
       if (f === 0) fr.push(dOp);
-      lwall(0, L, 0, T, fy, top, fr, wm, wc);
+      lwall(0, L, 0, T, fy, top, fr, wm, wc, true);
       const bOp = { a: back - 0.7, b: back + 0.7, y0: fy, y1: fl + DH };
       const bk = wins(0.3, L - 0.3, f === 0 && backRoom >= 0 ? cutAvoid.concat([[bOp.a, bOp.b]]) : cutAvoid, fy);
       if (f === 0 && backRoom >= 0) bk.push(bOp);
-      lwall(0, L, Sd - T, Sd, fy, top, bk, wm, wc);
-      swall(T, Sd - T, 0, T, fy, top, wins(T, Sd - T, hallAvoid, fy), wm, wc);
-      swall(T, Sd - T, L - T, L, fy, top, wins(T, Sd - T, hallAvoid, fy), wm, wc);
+      lwall(0, L, Sd - T, Sd, fy, top, bk, wm, wc, true);
+      swall(T, Sd - T, 0, T, fy, top, wins(T, Sd - T, hallAvoid, fy), wm, wc, true);
+      swall(T, Sd - T, L - T, L, fy, top, wins(T, Sd - T, hallAvoid, fy), wm, wc, true);
       const hwOps = rooms.map(([ra, rb]) => { const c = (ra + rb) / 2 + R.range(-1, 1) * Math.max(0, (rb - ra) / 2 - 1.3); return { a: c - 0.65, b: c + 0.65, y0: fy, y1: fl + DH }; });
       lwall(T, L - T, T + HW, T + HW + T, fy, top, hwOps, MAT.PLASTER, ic);
       for (const c of cuts) {
@@ -666,6 +691,9 @@ export function generateWorld(seed, opts = {}) {
         const p = flight(f), target = f === floors - 1 ? H + 0.25 : top, rise = (target - fl) / NS, tr = RUN / NS;
         for (let i = 0; i < NS; i++) { const l0 = p.dir > 0 ? p.a + i * tr : p.b - (i + 1) * tr; bx(l0, l0 + tr, T, T + FB, fy, fl + (i + 1) * rise, MAT.CONCRETE, 0xb5b0a8); }
       }
+      const ceil = f < floors - 1 ? top - 0.2 : top;
+      { const hl = (ha0 => ha0)(L / 2); vx(hl - 0.5, hl + 0.5, T + FB + 0.35, T + FB + 0.95, ceil - 0.05, ceil, MAT.LIGHT, 0xffffff); }
+      rooms.forEach(([ra, rb]) => { const lc = (ra + rb) / 2, sc = (rs0 + rs1) / 2; vx(lc - 0.4, lc + 0.4, sc - 0.4, sc + 0.4, ceil - 0.05, ceil, MAT.LIGHT, 0xffffff); });
       rooms.forEach(([ra, rb], ri) => {
         const hasBack = f === 0 && ri === backRoom;
         if (!hasBack && R.chance(0.7)) {
@@ -679,8 +707,21 @@ export function generateWorld(seed, opts = {}) {
       const ha = T + APP + RUN + 0.5, hb = L - T - APP - RUN - 0.5;
       if (hb > ha && R.chance(0.2)) { const p = pt(R.range(ha, hb), T + FB + 0.65); loot(p[0], fl, p[1], o.q || 0); }
     }
+    const tc = shade(wc, 0.72);
+    for (let f = 1; f < floors; f++) {
+      const y = f * FH;
+      vx(-0.07, L + 0.07, -0.07, 0, y - 0.14, y + 0.06, MAT.CONCRETE, tc); vx(-0.07, L + 0.07, Sd, Sd + 0.07, y - 0.14, y + 0.06, MAT.CONCRETE, tc);
+      vx(-0.07, 0, 0, Sd, y - 0.14, y + 0.06, MAT.CONCRETE, tc); vx(L, L + 0.07, 0, Sd, y - 0.14, y + 0.06, MAT.CONCRETE, tc);
+    }
     if (o.roof === 'flat') {
       const rt = H + 0.25, rc = o.rc;
+      vx(-0.06, L + 0.06, -0.06, 0.31, rt + 1.0, rt + 1.09, MAT.CONCRETE, tc); vx(-0.06, L + 0.06, Sd - 0.31, Sd + 0.06, rt + 1.0, rt + 1.09, MAT.CONCRETE, tc);
+      vx(-0.06, 0.31, 0.31, Sd - 0.31, rt + 1.0, rt + 1.09, MAT.CONCRETE, tc); vx(L - 0.31, L + 0.06, 0.31, Sd - 0.31, rt + 1.0, rt + 1.09, MAT.CONCRETE, tc);
+      if (o.access) for (let k = 0, n = R.int(1, 2); k < n; k++) {
+        const l0 = R.range(L * 0.75, L - 1.7), s0 = R.range(Sd * 0.5, Sd - 1.5);
+        bx(l0, l0 + 1.2, s0, s0 + 0.85, rt, rt + 0.9, MAT.METAL, 0xb9bec4);
+        vx(l0 + 0.25, l0 + 0.95, s0 + 0.12, s0 + 0.73, rt + 0.9, rt + 0.94, MAT.TRIM, 0x2a2e33);
+      }
       if (o.access) {
         const p = flight(floors - 1);
         bx(0, p.a, 0, Sd, H, rt, MAT.CONCRETE, rc); bx(p.b, L, 0, Sd, H, rt, MAT.CONCRETE, rc);
@@ -695,18 +736,21 @@ export function generateWorld(seed, opts = {}) {
   }
 
   function shop(x0, z0, x1, z1, o) {
-    const F = frame(x0, z0, x1, z1, o.side), { L, bx, vx, pt, lwall, swall } = F, Sd = F.S;
+    const F = frame(x0, z0, x1, z1, o.side, 0x2f3338), { L, bx, vx, pt, lwall, swall } = F, Sd = F.S;
     const T = 0.3, H = 4.2, wm = o.wm, wc = o.wc, d = L / 2;
-    lwall(0, L, 0, T, 0, H, [{ a: d - 0.8, b: d + 0.8, y0: 0, y1: 2.6 }, { a: 0.9, b: d - 1.4, y0: 0.6, y1: 3.0 }, { a: d + 1.4, b: L - 0.9, y0: 0.6, y1: 3.0 }], wm, wc);
+    lwall(0, L, 0, T, 0, H, [{ a: d - 0.8, b: d + 0.8, y0: 0, y1: 2.6 }, { a: 0.9, b: d - 1.4, y0: 0.6, y1: 3.0 }, { a: d + 1.4, b: L - 0.9, y0: 0.6, y1: 3.0 }], wm, wc, true);
     const bd = R.range(1.5, L - 1.5);
-    lwall(0, L, Sd - T, Sd, 0, H, [{ a: bd - 0.7, b: bd + 0.7, y0: 0, y1: 2.4 }], wm, wc);
+    lwall(0, L, Sd - T, Sd, 0, H, [{ a: bd - 0.7, b: bd + 0.7, y0: 0, y1: 2.4 }], wm, wc, true);
     const sw = [{ a: Sd / 2 - 0.6, b: Sd / 2 + 0.6, y0: 1.1, y1: 2.3 }];
-    swall(T, Sd - T, 0, T, 0, H, sw, wm, wc); swall(T, Sd - T, L - T, L, 0, H, sw, wm, wc);
+    swall(T, Sd - T, 0, T, 0, H, sw, wm, wc, true); swall(T, Sd - T, L - T, L, 0, H, sw, wm, wc, true);
     bx(T, L - T, T, Sd - T, 0, 0.12, MAT.CONCRETE, 0xd9d4cc);
+    for (const lf of [0.3, 0.7]) vx(L * lf - 0.9, L * lf + 0.9, Sd / 2 - 0.25, Sd / 2 + 0.25, H - 0.06, H, MAT.LIGHT, 0xffffff);
     bx(0, L, 0, Sd, H, H + 0.25, MAT.CONCRETE, 0x8d8a85);
     bx(0, L, 0, 0.2, H + 0.25, H + 0.85, wm, wc); bx(0, L, Sd - 0.2, Sd, H + 0.25, H + 0.85, wm, wc);
     bx(0, 0.2, 0.2, Sd - 0.2, H + 0.25, H + 0.85, wm, wc); bx(L - 0.2, L, 0.2, Sd - 0.2, H + 0.25, H + 0.85, wm, wc);
-    vx(0.4, L - 0.4, -1.5, 0, 3.05, 3.2, MAT.PAINT, o.aw || R.pick(AWNC));
+    const aw = o.aw || R.pick(AWNC);
+    vx(0.4, L - 0.4, -1.5, 0, 3.05, 3.2, MAT.PAINT, aw);
+    vx(0.8, L - 0.8, -0.14, 0, 3.3, 3.95, MAT.PAINT, shade(aw, 0.8)); vx(1.0, L - 1.0, -0.16, -0.14, 3.42, 3.83, MAT.PAINT, 0xf4efe2);
     bx(0.8, 3.2, 1.5, 2.2, 0.12, 1.1, MAT.WOOD, 0x7a5a3a);
     const rows = [Sd * 0.5, Sd * 0.75];
     for (const s of rows) {
@@ -723,16 +767,17 @@ export function generateWorld(seed, opts = {}) {
 
   // Big open hall with a mezzanine (warehouse / barn)
   function hallBig(x0, z0, x1, z1, o) {
-    const F = frame(x0, z0, x1, z1, o.side), { L, bx, pt, lwall, swall } = F, Sd = F.S;
+    const F = frame(x0, z0, x1, z1, o.side, o.barn ? 0xe8e0d0 : 0x3b3f45), { L, bx, pt, lwall, swall } = F, Sd = F.S;
     const T = 0.3, H = o.barn ? 6.0 : 7.5, wm = o.wm, wc = o.wc, MZ = 4.0, MY = 3.5, N2 = 13, RUN2 = 4.3;
     const big = [];
     if (!o.barn) { const nd = L > 22 ? 2 : 1; for (let i = 1; i <= nd; i++) { const c = L * i / (nd + 1); big.push({ a: c - 2.25, b: c + 2.25, y0: 0, y1: 4.8 }); } }
     const strip = (a, b, avoid) => { const out = []; for (let c = a + 2.5; c < b - 2; c += 4) { const wa = c - 1, wb = c + 1; if (avoid.some(v => wb > v.a - 0.3 && wa < v.b + 0.3)) continue; out.push({ a: wa, b: wb, y0: H - 2.2, y1: H - 1.2 }); } return out; };
-    lwall(0, L, 0, T, 0, H, big.concat(strip(0, L, big)), wm, wc);
-    lwall(0, L, Sd - T, Sd, 0, H, strip(0, L, []), wm, wc);
+    lwall(0, L, 0, T, 0, H, big.concat(strip(0, L, big)), wm, wc, true);
+    lwall(0, L, Sd - T, Sd, 0, H, strip(0, L, []), wm, wc, true);
     const endOps = o.barn ? [{ a: Sd / 2 - 2, b: Sd / 2 + 2, y0: 0, y1: 4.3 }] : [{ a: Sd * 0.3 - 0.7, b: Sd * 0.3 + 0.7, y0: 0, y1: 2.4 }];
-    swall(T, Sd - T, 0, T, 0, H, endOps, wm, wc);
-    swall(T, Sd - T, L - T, L, 0, H, endOps, wm, wc);
+    swall(T, Sd - T, 0, T, 0, H, endOps, wm, wc, true);
+    swall(T, Sd - T, L - T, L, 0, H, endOps, wm, wc, true);
+    for (const v of big) F.vx(v.a + 0.07, v.b - 0.07, 0.05, 0.25, 3.7, 4.73, MAT.METAL, 0x9aa1a8);
     bx(T, L - T, T, Sd - T, 0, 0.12, o.barn ? MAT.WOOD : MAT.CONCRETE, o.barn ? 0x8a6a48 : 0x9a968e);
     const ms = Sd - T - MZ;
     bx(T, L - T, ms, Sd - T, MY - 0.2, MY, MAT.WOOD, 0x8a6a48);
@@ -750,6 +795,7 @@ export function generateWorld(seed, opts = {}) {
     const nf = R.int(3, 5);
     for (let k = 0; k < nf; k++) { const p = pt(R.range(1.5, L - 1.5), R.range(1.2, 2.2)); loot(p[0], 0.12, p[1], 1); }
     for (let k = 0; k < 2; k++) { const p = pt(R.range(1.5, L - T - 2), R.range(ms + 1, Sd - T - 1)); loot(p[0], MY, p[1], 1); }
+    for (let l = 4; l < L - 3; l += 7) { F.vx(l - 0.6, l + 0.6, ms / 2 - 0.2, ms / 2 + 0.2, H - 1.3, H - 1.22, MAT.LIGHT, 0xffffff); F.vx(l - 0.02, l + 0.02, ms / 2 - 0.02, ms / 2 + 0.02, H - 1.22, H, MAT.TRIM, 0x2a2e33); }
     if (R.chance(0.6)) { const p = pt(R.range(2, L - 4), Sd - T - 0.6); chest(p[0], MY, p[1], sideRot(o.side)); }
     if (o.barn) gable(F, H, o.rc, wc);
     else bx(0, L, 0, Sd, H, H + 0.3, MAT.METAL, o.rc || 0x6f747a);
@@ -770,8 +816,8 @@ export function generateWorld(seed, opts = {}) {
     const l = 3.03, w = 1.22;
     if (alongX) box(x - l, y, z - w, x + l, y + 2.59, z + w, MAT.METAL, c); else box(x - w, y, z - l, x + w, y + 2.59, z + l, MAT.METAL, c);
   };
-  const treeAt = (x, z, t) => {
-    const h = t === 0 ? R.range(7, 12) : t === 1 ? R.range(6, 10) : R.range(8, 13);
+  const treeAt = (x, z, t, hs) => {
+    const h = (t === 0 ? R.range(7, 12) : t === 1 ? R.range(6, 10) : R.range(8, 13)) * (hs || 1);
     const r = t === 0 ? h * R.range(0.28, 0.34) : t === 1 ? h * R.range(0.4, 0.5) : h * R.range(0.26, 0.32);
     W.trees.push({ x: r3(x), z: r3(z), h: r3(h), r: r3(r), t });
     cyl(x, z, t === 1 ? 0.42 : 0.32, 0, h * 0.55);
@@ -858,6 +904,27 @@ export function generateWorld(seed, opts = {}) {
       }
       if (R.chance(0.5)) car(x0 + R.range(6, B - 6), z0 - 2.4, true, R.pick(CARC));
       if (R.chance(0.4)) car(x0 - 2.4, z0 + R.range(6, B - 6), false, R.pick(CARC));
+    }
+    // zebra crossings at every intersection
+    const zebra = (x0, z0, x1, z1, alongX) => {
+      if (alongX) for (let z = z0 + 0.8; z < z1 - 0.6; z += 1.1) vis(x0, 0.03, z, x1, 0.038, z + 0.55, MAT.PAINT, 0xeeeae0, 1);
+      else for (let x = x0 + 0.8; x < x1 - 0.6; x += 1.1) vis(x, 0.03, z0, x + 0.55, 0.038, z1, MAT.PAINT, 0xeeeae0, 1);
+    };
+    for (let i = 0; i <= NB; i++) for (let j = 0; j <= NB; j++) {
+      const ix = cx0 + i * (B + S), iz = cz0 + j * (B + S);
+      if (j < NB) zebra(ix, iz + S + 0.4, ix + S, iz + S + 3.2, false);
+      if (j > 0) zebra(ix, iz - 3.2, ix + S, iz - 0.4, false);
+      if (i < NB) zebra(ix + S + 0.4, iz, ix + S + 3.2, iz + S, true);
+      if (i > 0) zebra(ix - 3.2, iz, ix - 0.4, iz + S, true);
+    }
+    // street trees along the sidewalks
+    for (let j = 0; j < NB; j++) for (let i = 0; i < NB; i++) {
+      if (types[j * NB + i] === 'park') continue;
+      const x0 = cx0 + S + i * (B + S), z0 = cz0 + S + j * (B + S);
+      for (const o of [8.5, 25.5]) {
+        treeAt(x0 + o, z0 + 1.2, 2, 0.62); treeAt(x0 + o, z0 + B - 1.2, 2, 0.62);
+        treeAt(x0 + 1.2, z0 + o, 2, 0.62); treeAt(x0 + B - 1.2, z0 + o, 2, 0.62);
+      }
     }
     occMark(cx0 - 2, cz0 - 2, cx0 + CS + 2, cz0 + CS + 2);
     W.pois.push({ name, x: r3(cx0 + CS / 2), z: r3(cz0 + CS / 2), type: 'city' });
