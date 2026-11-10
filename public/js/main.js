@@ -78,7 +78,7 @@ class App {
     $('lobBotN').onchange = sendSettings;
     const room = new URLSearchParams(location.search).get('room');
     if (room) { $('codeIn').value = room.toUpperCase().slice(0, 6); document.querySelector('.tabs button[data-tab="mp"]').click(); }
-    document.addEventListener('click', () => this.audio.init(), { capture: true });
+    document.addEventListener('click', e => { this.audio.init(); if (e.target && e.target.closest && e.target.closest('button')) this.audio.uiClick(); }, { capture: true });
   }
   name() { const n = (this.settings.name || '').trim(); return n || 'Player' + Math.floor(100 + Math.random() * 900); }
 

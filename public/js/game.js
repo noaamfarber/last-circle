@@ -1,11 +1,12 @@
 // Game: input → prediction → network/local session, snapshot interpolation, camera, events, HUD.
 import * as THREE from 'three';
-import { SIZE, TICK, DT, WEAPONS, RARITY, AMMO, AMMO_KEYS, MEDS, MED_KEYS, ITEM_MED, STATES, ZONE, EYE, CROUCH_EYE,
-  generateWorld, moveFighter, raycast, rayFighter, findInteract, dirFromYawPitch, angDiff } from '/shared/sim.js';
+import { SIZE, TICK, DT, CELL, GN, MAT, WEAPONS, RARITY, AMMO, AMMO_KEYS, MEDS, MED_KEYS, ITEM_MED, STATES, ZONE, EYE, CROUCH_EYE,
+  generateWorld, moveFighter, raycast, rayFighter, findInteract, dirFromYawPitch, angDiff, terrainH, riverX } from '/shared/sim.js';
 import { CharacterView } from './render.js';
 import { gunIcon } from './hud.js';
 
 const stateOf = flags => STATES[(flags >> 1) & 7];
+const SURF = { [MAT.WOOD]: 'wood', [MAT.METAL]: 'metal', [MAT.PAINT]: 'metal', [MAT.TRIM]: 'metal', [MAT.GRASS]: 'grass', [MAT.CROP]: 'grass', [MAT.DIRT]: 'dirt' };
 const MUZZLE = { smg: -0.48, shotgun: -0.84, rifle: -0.8, sniper: -1.06 };
 const v3 = new THREE.Vector3();
 
@@ -119,8 +120,9 @@ export class Game {
     const me = this.me, mi = this.mi;
     if (!(inp.b & 1) || me.state !== 'ground' || !mi || !mi.al || me.sprint || this.fcd > 0) return false;
     const w = mi.sl[mi.cu], view = this.views.get(this.you);
-    if (!w) { this.fcd = 0.5; if (view) view.doPunch(); this.audio.melee(null); return false; }
-    if (mi.rt > 0 || this.localMag <= 0) return false;
+    if (!w) { this.fcd = 0.5; if (view) view.doPunch(); this.audio.melee(null, false); return false; }
+    if (mi.rt > 0) return false;
+    if (this.localMag <= 0) { if (!this.dryT || performance.now() - this.dryT > 400) { this.dryT = performance.now(); this.audio.dry(); } return false; }
     const W = WEAPONS[w[0]];
     this.localMag--; this.fcd = 1 / W.rate;
     const muzzle = this.muzzleOf(this.you, w[0]);
@@ -170,6 +172,8 @@ export class Game {
   reconcile(m) {
     const me = this.me, bx = me.x, by = me.y, bz = me.z;
     const prevSlot = this.mi ? this.mi.cu : -1;
+    if (prevSlot >= 0 && prevSlot !== m.cu && m.al) this.audio.swap();
+    if (this.mi && this.mi.st === 'sky' && m.st === 'glide') this.audio.glider();
     this.mi = m;
     me.x = m.x; me.y = m.y; me.z = m.z; me.vx = m.vx; me.vy = m.vy; me.vz = m.vz;
     me.onGround = !!m.g; me.state = m.st; me.crouch = !!m.c; me.healing = !!m.hl;
@@ -214,6 +218,30 @@ export class Game {
     };
   }
 
+  // what a point is standing on / touching: 'stone' | 'wood' | 'metal' | 'grass' | 'dirt' | 'water'
+  groundSurface(x, y, z) {
+    const W = this.W, i = Math.floor(x / CELL), j = Math.floor(z / CELL);
+    let top = -Infinity, m = -1;
+    if (i >= 0 && j >= 0 && i < GN && j < GN) for (const o of W.grid[j * GN + i]) {
+      if (o.y1 > y + 0.3 || o.y1 <= top) continue;
+      if (o.cy) { const dx = x - o.x, dz = z - o.z, rq = o.r + 0.15; if (dx * dx + dz * dz <= rq * rq) { top = o.y1; m = o.r < 0.5 ? MAT.WOOD : MAT.CONCRETE; } }
+      else if (x >= o.x0 - 0.1 && x <= o.x1 + 0.1 && z >= o.z0 - 0.1 && z <= o.z1 + 0.1) { top = o.y1; m = o.m; }
+    }
+    if (m >= 0 && top > y - 0.5) return SURF[m] || 'stone';
+    const th = terrainH(W, x, z);
+    if (th < -0.3 && y < th + 0.6) return 'water';
+    for (const r of W.roads) if (x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1) return 'stone';
+    return Math.min(x, z, SIZE - x, SIZE - z) < 14 ? 'dirt' : 'grass';
+  }
+  hitSurface(p) {
+    const W = this.W, x = p[0], y = p[1], z = p[2], i = Math.floor(x / CELL), j = Math.floor(z / CELL), e = 0.09;
+    if (i >= 0 && j >= 0 && i < GN && j < GN) for (const o of W.grid[j * GN + i]) {
+      if (y < o.y0 - e || y > o.y1 + e) continue;
+      if (o.cy) { const dx = x - o.x, dz = z - o.z, rq = o.r + e; if (dx * dx + dz * dz <= rq * rq) return o.r < 0.5 ? 'wood' : 'stone'; }
+      else if (x >= o.x0 - e && x <= o.x1 + e && z >= o.z0 - e && z <= o.z1 + e) return SURF[o.m] || 'stone';
+    }
+    return this.groundSurface(x, y + 0.2, z);
+  }
   // normal of the world surface a bullet hit (for sparks / decals)
   surfaceNormal(o, p) {
     if (o) {
@@ -233,9 +261,10 @@ export class Game {
     const A = this.audio, H = this.hud, fx = this.R.fx;
     switch (e.e) {
       case 'shot': {
+        let nSnd = 0;
         const impact = (p, own) => {
-          if (p[3] === 1) fx.impact(p, this.surfaceNormal(e.o, p), own);
-          else if (p[3] >= 2) { fx.burst([p[0], p[1], p[2]], 0xc8302a, 7, 2.6, 0.07, 0.45, 7); fx.burst([p[0], p[1], p[2]], 0x8a1c18, 4, 1.2, 0.16, 0.6, 3, 0.6); }
+          if (p[3] === 1) { fx.impact(p, this.surfaceNormal(e.o, p), own); if (nSnd++ < 2) A.impact(p, this.hitSurface(p)); }
+          else if (p[3] >= 2) { fx.burst([p[0], p[1], p[2]], 0xc8302a, 7, 2.6, 0.07, 0.45, 7); fx.burst([p[0], p[1], p[2]], 0x8a1c18, 4, 1.2, 0.16, 0.6, 3, 0.6); if (nSnd++ < 2) A.impact(p, 'flesh'); }
         };
         if (e.s === this.you) { for (const p of e.p) impact(p, true); break; }
         const v = this.views.get(e.s), muzzle = v && v.root.visible ? this.muzzleOf(e.s, e.k) : e.o;
@@ -243,7 +272,20 @@ export class Game {
         if (e.k === 'sniper') fx.trail(muzzle, e.p[0]);
         if (v && v.root.visible) { fx.flash(muzzle, e.k === 'shotgun' ? 0.9 : 0.6, e.p[0]); v.fire(); }
         for (const p of e.p) impact(p, false);
-        A.gun(e.k, e.o, false);
+        {
+          const c = this.R.camera.position, ox = e.o[0] - c.x, oy = e.o[1] - c.y, oz = e.o[2] - c.z, dist = Math.hypot(ox, oy, oz);
+          let occluded = false;
+          if (dist > 3 && dist < 260) { const h = raycast(this.W, c.x, c.y, c.z, ox / dist, oy / dist, oz / dist, dist); occluded = !!h && h.t < dist - 1.2; }
+          A.gun(e.k, e.o, false, { occluded });
+          // bullet passing close to the camera → supersonic crack
+          if (dist > 10 && !this.dead) {
+            const p = e.p[0], sx = p[0] - e.o[0], sy = p[1] - e.o[1], sz = p[2] - e.o[2], l2 = sx * sx + sy * sy + sz * sz;
+            if (l2 > 1) {
+              const t = Math.max(0, Math.min(1, -(ox * sx + oy * sy + oz * sz) / l2)), qx = e.o[0] + sx * t, qy = e.o[1] + sy * t, qz = e.o[2] + sz * t;
+              if (t > 0.02 && Math.hypot(qx - c.x, qy - c.y, qz - c.z) < 3.5) A.whiz([qx, qy, qz]);
+            }
+          }
+        }
         break;
       }
       case 'hit':
@@ -271,20 +313,21 @@ export class Game {
       case 'iupd': { const it = this.items.get(e.id); if (it) it.n = e.n; break; }
       case 'copen': {
         const c = this.chests.get(e.id);
-        if (c) { c.open = true; this.R.chests.dirty = true; fx.burst([c.x, c.y + 0.7, c.z], c.supply ? 0x7fd3ff : 0xffd25a, 18, 3.5, 0.1, 0.9, 3); fx.sparkle([c.x, c.y + 0.6, c.z], c.supply ? 0x7fd3ff : 0xffc94a); A.chest([c.x, c.y, c.z]); }
+        if (c) { c.open = true; this.R.chests.dirty = true; fx.burst([c.x, c.y + 0.7, c.z], c.supply ? 0x7fd3ff : 0xffd25a, 18, 3.5, 0.1, 0.9, 3); fx.sparkle([c.x, c.y + 0.6, c.z], c.supply ? 0x7fd3ff : 0xffc94a); A.chest([c.x, c.y, c.z], !!c.supply); }
         break;
       }
-      case 'cadd': this.chests.set(e.c.id, Object.assign({}, e.c)); this.R.chests.dirty = true; fx.burst([e.c.x, e.c.y + 0.5, e.c.z], 0xd8dde3, 30, 5, 0.25, 1.2, 2); A.land([e.c.x, e.c.y, e.c.z]); break;
-      case 'rl': if (e.s === this.you) A.reload(null, true); else { const p = this.posOf(e.s); if (p) A.reload(p, false); } break;
-      case 'healed': A.healed(); H.pickup(`${MEDS[e.k].name} used`); break;
-      case 'land': { const p = this.posOf(e.s); if (p) { fx.burst([p[0], p[1] + 0.1, p[2]], 0xc9b994, 10, 2.5, 0.22, 0.8, 2); fx.dust(p, 18, 1.8); } if (e.s === this.you) A.land(null); break; }
+      case 'cadd': this.chests.set(e.c.id, Object.assign({}, e.c)); this.R.chests.dirty = true; fx.burst([e.c.x, e.c.y + 0.5, e.c.z], 0xd8dde3, 30, 5, 0.25, 1.2, 2); A.land([e.c.x, e.c.y, e.c.z], 'dirt', 2); break;
+      case 'rl': if (e.s === this.you) A.reload(e.k, null, true, this.mi && this.mi.rm ? this.mi.rm : WEAPONS[e.k].reload); else { const p = this.posOf(e.s); if (p) A.reload(e.k, p, false, WEAPONS[e.k] ? WEAPONS[e.k].reload : 2); } break;
+      case 'heal': if (e.s === this.you) A.heal(e.k); break;
+      case 'healed': A.healed(e.k); H.pickup(`${MEDS[e.k].name} used`); break;
+      case 'land': { const p = this.posOf(e.s); if (p) { fx.burst([p[0], p[1] + 0.1, p[2]], 0xc9b994, 10, 2.5, 0.22, 0.8, 2); fx.dust(p, 18, 1.8); } if (e.s === this.you) A.land(null, this.groundSurface(this.me.x, this.me.y, this.me.z), 2); else if (p) A.land(p, this.groundSurface(p[0], p[1], p[2]), 2); break; }
       case 'jump': if (e.s === this.you) { A.whoosh(); H.bigBanner('', 0); } break;
-      case 'melee': if (e.s !== this.you) { const v = this.views.get(e.s); if (v) v.doPunch(); A.melee(this.posOf(e.s)); } break;
+      case 'melee': if (e.s !== this.you) { const v = this.views.get(e.s); if (v) v.doPunch(); const p = this.posOf(e.s); if (p) A.melee([p[0], p[1] + 1.2, p[2]], !!e.h); } else if (e.h) A.impact(null, 'flesh'); break;
       case 'zc': H.banner('THE CIRCLE IS CLOSING', '#d9a6ff', 3.5); A.alarm(); break;
-      case 'drop': H.banner('SUPPLY DROP INCOMING', '#7fd3ff', 3.5); break;
-      case 'pick': A.pickup(); H.pickup(`${RARITY[e.r].name} ${WEAPONS[e.k].name}`); break;
+      case 'drop': H.banner('SUPPLY DROP INCOMING', '#7fd3ff', 3.5); A.drop(); break;
+      case 'pick': A.pickup('w'); H.pickup(`${RARITY[e.r].name} ${WEAPONS[e.k].name}`); break;
       case 'got': {
-        A.pickup();
+        A.pickup(e.kind);
         const what = e.kind === 'a' ? `${AMMO[e.at].name} ammo` : MEDS[ITEM_MED[e.kind]].name + (e.n > 1 ? 's' : '');
         H.pickup(`+${e.n} ${what}`);
         break;
@@ -294,6 +337,7 @@ export class Game {
   }
   onDeath(e) {
     this.dead = true;
+    this.audio.death();
     this.deathInfo = { killer: e.k ? this.name(e.k) : null, w: e.w };
     this.spec = e.k && e.k !== this.you ? e.k : 0;
     if (!this.spec) this.nextSpec();
@@ -306,7 +350,7 @@ export class Game {
     this.over = true;
     this.results = e.res;
     const won = e.w === this.you;
-    if (won) { this.hud.bigBanner('CHAMPION OF THE CIRCLE', 6); this.audio.hitmark(true, true); }
+    if (won) { this.hud.bigBanner('CHAMPION OF THE CIRCLE', 6); this.audio.victory(); }
     setTimeout(() => { if (this.app.game === this) this.app.showResults(this); }, won ? 3500 : 1800);
   }
   nextSpec() {
@@ -378,7 +422,7 @@ export class Game {
       v._hp = e[8]; v._sh = e[9]; v._alive = alive;
       if (alive && st === 'ground' && dist < 26 && Math.hypot(r.vx, r.vz) > 3 && !(flags & 16)) {
         v._step = (v._step || 0) - dt * Math.hypot(r.vx, r.vz) / 2.2;
-        if (v._step <= 0) { v._step = 1; this.audio.step([e[1], e[2], e[3]], !!(flags & 32)); if (flags & 32) this.R.fx.dust([e[1], e[2], e[3]], 3, 0.7); }
+        if (v._step <= 0) { v._step = 1; this.audio.step([e[1], e[2] + 0.1, e[3]], !!(flags & 32), this.groundSurface(e[1], e[2], e[3])); if (flags & 32) this.R.fx.dust([e[1], e[2], e[3]], 3, 0.7); }
       }
       const air = alive && st === 'ground' && !(flags & 1024);
       if (v._air && !air && alive && st === 'ground' && dist < 60) this.R.fx.dust([e[1], e[2], e[3]], 8, 1);
@@ -451,19 +495,30 @@ export class Game {
     this.aimTarget = tgt;
   }
   updateAudio(dt, rp, outside) {
-    const A = this.audio, cam = this.R.camera, me = this.me;
-    A.frame();
-    A.setListener(cam.position.x, cam.position.y, cam.position.z, this.yaw);
+    const A = this.audio, cam = this.R.camera, me = this.me, mi = this.mi, W = this.W;
+    A.setListener(cam.position.x, cam.position.y, cam.position.z, this.yaw, this.pitch);
     const st = this.dead ? 'ground' : me.state;
-    A.loop('wind', st === 'sky' ? 1 : st === 'glide' ? 0.45 : 0);
-    A.loop('engine', st === 'plane' ? 0.8 : 0);
-    A.loop('zone', outside ? 0.9 : 0);
+    // environment probe (a few times a second): roof overhead, water nearby
+    this.envT = (this.envT || 0) - dt;
+    if (this.envT <= 0) {
+      this.envT = 0.2;
+      const c = cam.position, up = raycast(W, c.x, c.y, c.z, 0, 1, 0, 14);
+      this.envIndoor = up ? 1 : 0;
+      const dr = Math.abs(c.x - riverX(W, c.z)) - W.river.hw, dc = Math.min(c.x, c.z, SIZE - c.x, SIZE - c.z);
+      this.envWater = Math.max(0, Math.min(1, Math.max(1 - dr / 22, 1 - dc / 34)));
+    }
+    A.setEnv({ state: st, indoor: this.envIndoor || 0, water: this.envWater || 0, storm: !!outside, lowHp: !this.dead && mi && mi.al && mi.hp < 35 ? (35 - mi.hp) / 35 : 0 });
+    A.frame(dt);
     if (!this.dead && st === 'ground' && me.onGround) {
       const sp = Math.hypot(me.vx, me.vz);
-      if (sp > 1.5 && !me.crouch) { this.stepT -= dt * sp / 2.3; if (this.stepT <= 0) { this.stepT = 1; A.step(null, me.sprint); if (me.sprint) this.R.fx.dust([this.curPos.x, this.curPos.y, this.curPos.z], 3, 0.7); } }
+      if (this.wasAir) A.land(null, this.groundSurface(me.x, me.y, me.z), Math.min(2, (this.airT || 0) * 2));
+      if (sp > 1.5) { this.stepT -= dt * sp / (me.crouch ? 1.5 : 2.3); if (this.stepT <= 0) { this.stepT = 1; if (!me.crouch) A.step(null, me.sprint, this.groundSurface(me.x, me.y, me.z)); if (me.sprint) this.R.fx.dust([this.curPos.x, this.curPos.y, this.curPos.z], 3, 0.7); } }
       if (this.wasAir) this.R.fx.dust([this.curPos.x, this.curPos.y, this.curPos.z], 8, 1);
     }
-    this.wasAir = !this.dead && st === 'ground' && !me.onGround;
+    const air = !this.dead && st === 'ground' && !me.onGround;
+    if (air && !this.wasAir && me.vy > 3) A.jump();
+    this.airT = air ? (this.airT || 0) + dt : 0;
+    this.wasAir = air;
   }
   spreadPx(w) {
     const me = this.me, W = WEAPONS[w[0]];
