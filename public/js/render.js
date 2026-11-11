@@ -15,10 +15,12 @@ import { gunGeos, gunMat } from './characters.js';
 
 // final colour grade + vignette (runs after tone mapping, in display space)
 const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, uVig: { value: 0.34 }, uSat: { value: 1.14 }, uCon: { value: 1.07 }, uTint: { value: new THREE.Vector3(1.025, 1.0, 0.965) }, uTintMix: { value: new THREE.Vector4(0, 0, 0, 0) } },
+  uniforms: { tDiffuse: { value: null }, uVig: { value: 0.3 }, uSat: { value: 1.1 }, uCon: { value: 1.06 }, uTint: { value: new THREE.Vector3(1.025, 1.0, 0.965) }, uTintMix: { value: new THREE.Vector4(0, 0, 0, 0) }, uPx: { value: new THREE.Vector2(1 / 1280, 1 / 720) }, uSharp: { value: 0.3 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float uVig; uniform float uSat; uniform float uCon; uniform vec3 uTint; uniform vec4 uTintMix; varying vec2 vUv;
-    void main(){ vec4 c = texture2D(tDiffuse, vUv); vec3 col = c.rgb * uTint;
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float uVig; uniform float uSat; uniform float uCon; uniform vec3 uTint; uniform vec4 uTintMix; uniform vec2 uPx; uniform float uSharp; varying vec2 vUv;
+    void main(){ vec4 c = texture2D(tDiffuse, vUv);
+      vec3 nb = texture2D(tDiffuse, vUv + vec2(uPx.x, 0.0)).rgb + texture2D(tDiffuse, vUv - vec2(uPx.x, 0.0)).rgb + texture2D(tDiffuse, vUv + vec2(0.0, uPx.y)).rgb + texture2D(tDiffuse, vUv - vec2(0.0, uPx.y)).rgb;
+      vec3 col = clamp(c.rgb + (c.rgb - nb * 0.25) * uSharp, 0.0, 1.0) * uTint;
       float l = dot(col, vec3(0.299, 0.587, 0.114)); col = mix(vec3(l), col, uSat);
       col = (col - 0.5) * uCon + 0.5;
       col = mix(col, uTintMix.rgb, uTintMix.a);
@@ -29,7 +31,7 @@ const shared = g => { g.userData.shared = true; return g; };
 
 export const SUN_DIR = new THREE.Vector3(0.42, 0.8, 0.43).normalize();
 const SKY = { top: new THREE.Color(0x3a78cf), horizon: new THREE.Color(0xc6def0), bottom: new THREE.Color(0x9cbdd2) };
-const UVS = { 0: 3, 1: 2.4, 2: 4, 3: 2.2, 4: 2, 5: 2.5, 6: 1, 7: 1, 8: 6, 9: 3, 10: 1.3, 11: 2, 12: 4, 13: 1 };
+const UVS = { 0: 3, 1: 1.4, 2: 4, 3: 2.2, 4: 2, 5: 2.5, 6: 1, 7: 1, 8: 5, 9: 3, 10: 1.3, 11: 2, 12: 4, 13: 1 };
 const rnd = (a, b) => a + Math.random() * (b - a);
 const hash = (x, z) => { const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453; return s - Math.floor(s); };
 
@@ -55,47 +57,89 @@ function blotches(g, s, n, rmin, rmax, alpha) {
     }
   }
 }
+function normalFrom(tex, strength) {
+  const src = tex.image, s = src.width, d = src.getContext('2d').getImageData(0, 0, s, s).data;
+  const h0 = new Float32Array(s * s), h = new Float32Array(s * s);
+  for (let i = 0; i < s * s; i++) h0[i] = (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 765;
+  for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) { // small wrap-around blur tames pixel noise
+    const xl = (x + s - 1) % s, xr = (x + 1) % s, yu = ((y + s - 1) % s) * s, yc = y * s, yd = ((y + 1) % s) * s;
+    h[yc + x] = (h0[yu + xl] + h0[yu + x] * 2 + h0[yu + xr] + h0[yc + xl] * 2 + h0[yc + x] * 4 + h0[yc + xr] * 2 + h0[yd + xl] + h0[yd + x] * 2 + h0[yd + xr]) / 16;
+  }
+  const c = document.createElement('canvas'); c.width = c.height = s;
+  const g = c.getContext('2d'), img = g.createImageData(s, s), k = strength * s / 256;
+  for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+    const xl = (x + s - 1) % s, xr = (x + 1) % s, yu = ((y + s - 1) % s) * s, yd = ((y + 1) % s) * s;
+    const dx = (h[y * s + xr] - h[y * s + xl]) * k, dy = (h[yd + x] - h[yu + x]) * k, l = Math.hypot(dx, dy, 1), i = (y * s + x) * 4;
+    img.data[i] = (-dx / l * 0.5 + 0.5) * 255; img.data[i + 1] = (dy / l * 0.5 + 0.5) * 255; img.data[i + 2] = (1 / l * 0.5 + 0.5) * 255; img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
+  return t;
+}
 function makeTextures() {
   const T = {};
-  T.plaster = canvasTex(256, (g, s) => { g.fillStyle = '#ededed'; g.fillRect(0, 0, s, s); blotches(g, s, 14, 25, 70, 0.05); speckle(g, s, 9000, 0, 255, 0.02, 0.08); });
-  T.brick = canvasTex(256, (g, s) => {
-    g.fillStyle = '#b4b4b4'; g.fillRect(0, 0, s, s);
-    const rows = 8, bh = s / rows, bw = s / 4;
+  const S = 512;
+  const bumps = (g, s, n, r0, r1, a) => { for (let i = 0; i < n; i++) { const x = Math.random() * s, y = Math.random() * s, r = rnd(r0, r1), dk = Math.random() < 0.5, gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, dk ? `rgba(0,0,0,${a})` : `rgba(255,255,255,${a * 1.3})`); gr.addColorStop(1, 'rgba(128,128,128,0)'); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); } };
+  const cracks = (g, s, n, a) => { g.strokeStyle = `rgba(0,0,0,${a})`; g.lineWidth = 1.1; for (let i = 0; i < n; i++) { let x = Math.random() * s, y = Math.random() * s; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 16; k++) { x += rnd(-15, 15); y += rnd(-5, 17); g.lineTo(x, y); } g.stroke(); } };
+  T.plaster = canvasTex(S, (g, s) => { g.fillStyle = '#e9e9e9'; g.fillRect(0, 0, s, s); blotches(g, s, 30, 30, 120, 0.045); bumps(g, s, 2600, 1.5, 5, 0.1); speckle(g, s, 22000, 0, 255, 0.02, 0.07); });
+  T.brick = canvasTex(S, (g, s) => {
+    g.fillStyle = '#9c9c9c'; g.fillRect(0, 0, s, s); speckle(g, s, 9000, 60, 220, 0.05, 0.16, 1, 2.5);
+    const rows = 8, bh = s / rows, bw = s / 4, m = 5;
     for (let r = 0; r < rows; r++) for (let c = -1; c < 5; c++) {
-      const x = c * bw + (r % 2 ? bw / 2 : 0), y = r * bh, v = Math.floor(rnd(200, 248));
-      g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(x + 2, y + 2, bw - 4, bh - 4);
-      g.fillStyle = 'rgba(0,0,0,0.08)'; g.fillRect(x + 2, y + bh - 6, bw - 4, 4);
+      const x = c * bw + (r % 2 ? bw / 2 : 0) + m / 2, y = r * bh + m / 2, w = bw - m, h = bh - m, v = Math.floor(rnd(196, 246));
+      g.fillStyle = `rgb(${v},${v},${v})`; g.beginPath(); g.roundRect(x, y, w, h, 3); g.fill();
+      const gr = g.createLinearGradient(0, y, 0, y + h); gr.addColorStop(0, 'rgba(255,255,255,0.10)'); gr.addColorStop(0.5, 'rgba(255,255,255,0)'); gr.addColorStop(1, 'rgba(0,0,0,0.14)');
+      g.fillStyle = gr; g.fillRect(x, y, w, h);
+      for (let k = 0; k < 5; k++) { g.fillStyle = `rgba(0,0,0,${rnd(0.04, 0.12)})`; g.fillRect(x + rnd(2, w - 10), y + rnd(2, h - 6), rnd(2, 9), rnd(1.5, 4)); }
     }
-    speckle(g, s, 5000, 0, 255, 0.03, 0.1);
+    speckle(g, s, 16000, 0, 255, 0.02, 0.08);
   });
-  T.concrete = canvasTex(256, (g, s) => { g.fillStyle = '#dedede'; g.fillRect(0, 0, s, s); blotches(g, s, 18, 20, 60, 0.06); speckle(g, s, 12000, 0, 255, 0.03, 0.1, 1, 2); g.fillStyle = 'rgba(0,0,0,0.12)'; g.fillRect(0, 0, s, 2); g.fillRect(0, 0, 2, s); });
-  T.wood = canvasTex(256, (g, s) => {
+  T.concrete = canvasTex(S, (g, s) => {
+    g.fillStyle = '#dcdcdc'; g.fillRect(0, 0, s, s); blotches(g, s, 34, 30, 130, 0.055); speckle(g, s, 40000, 0, 255, 0.02, 0.09, 1, 2);
+    for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(0,0,0,${rnd(0.1, 0.3)})`; g.beginPath(); g.arc(Math.random() * s, Math.random() * s, rnd(0.6, 2), 0, 6.3); g.fill(); }
+    cracks(g, s, 5, 0.16);
+    g.fillStyle = 'rgba(0,0,0,0.14)'; g.fillRect(0, 0, s, 3); g.fillRect(0, 0, 3, s);
+  });
+  T.wood = canvasTex(S, (g, s) => {
     const rows = 8, h = s / rows;
     for (let r = 0; r < rows; r++) {
-      const v = Math.floor(rnd(190, 236)); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(0, r * h, s, h);
-      g.strokeStyle = 'rgba(0,0,0,0.09)'; g.lineWidth = 1;
-      for (let k = 0; k < 6; k++) { const y = r * h + rnd(3, h - 3), ph = rnd(0, 6); g.beginPath(); g.moveTo(0, y); for (let x = 0; x <= s; x += 8) g.lineTo(x, y + Math.sin(x * 0.049 + ph) * 1.4); g.stroke(); }
-      g.fillStyle = 'rgba(0,0,0,0.32)'; g.fillRect(0, r * h, s, 2); g.fillRect(Math.floor(rnd(10, s - 10)), r * h, 2, h);
+      const v = Math.floor(rnd(186, 236)); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(0, r * h, s, h);
+      g.lineWidth = 1;
+      for (let k = 0; k < 16; k++) { const y = r * h + rnd(4, h - 4), ph = rnd(0, 6), am = rnd(0.8, 2.6); g.strokeStyle = `rgba(0,0,0,${rnd(0.04, 0.12)})`; g.beginPath(); g.moveTo(0, y); for (let x = 0; x <= s; x += 8) g.lineTo(x, y + Math.sin(x * (Math.PI * 4 / s) + ph) * am); g.stroke(); }
+      if (Math.random() < 0.5) { const kx = rnd(30, s - 30), ky = r * h + h / 2; for (let q = 4; q > 0; q--) { g.strokeStyle = `rgba(0,0,0,${0.05 + q * 0.03})`; g.beginPath(); g.ellipse(kx, ky, q * 4, q * 2, 0, 0, 6.3); g.stroke(); } }
+      const gr = g.createLinearGradient(0, r * h, 0, r * h + 6); gr.addColorStop(0, 'rgba(0,0,0,0.5)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, r * h, s, 6);
+      g.fillStyle = 'rgba(0,0,0,0.4)'; g.fillRect(Math.floor(rnd(20, s - 20)), r * h, 3, h);
     }
   });
-  T.roof = canvasTex(256, (g, s) => {
+  T.roof = canvasTex(S, (g, s) => {
     const rows = 8, h = s / rows, w = s / 8;
-    g.fillStyle = '#777'; g.fillRect(0, 0, s, s);
+    g.fillStyle = '#6a6a6a'; g.fillRect(0, 0, s, s);
     for (let r = 0; r < rows; r++) for (let c = -1; c < 9; c++) {
-      const x = c * w + (r % 2 ? w / 2 : 0), y = r * h, v = rnd(200, 245), gr = g.createLinearGradient(0, y, 0, y + h);
-      gr.addColorStop(0, `rgb(${v},${v},${v})`); gr.addColorStop(1, `rgb(${v * 0.68},${v * 0.68},${v * 0.68})`);
-      g.fillStyle = gr; g.fillRect(x + 1, y, w - 2, h - 1);
+      const x = c * w + (r % 2 ? w / 2 : 0), y = r * h, v = rnd(196, 246), gr = g.createLinearGradient(0, y, 0, y + h), q = k => `rgb(${v * k},${v * k},${v * k})`;
+      gr.addColorStop(0, q(0.8)); gr.addColorStop(0.15, q(1)); gr.addColorStop(0.85, q(0.82)); gr.addColorStop(1, q(0.5));
+      g.fillStyle = gr; g.fillRect(x + 1.5, y, w - 3, h - 1);
     }
+    speckle(g, s, 14000, 0, 255, 0.02, 0.08);
   });
-  T.metal = canvasTex(128, (g, s) => { for (let x = 0; x < s; x++) { const v = Math.floor(205 + 38 * Math.sin((x / s) * Math.PI * 2 * 8)); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(x, 0, 1, s); } speckle(g, s, 1500, 0, 255, 0.03, 0.08); });
-  T.asphalt = canvasTex(256, (g, s) => { g.fillStyle = '#c4c4c4'; g.fillRect(0, 0, s, s); blotches(g, s, 10, 30, 80, 0.07); speckle(g, s, 16000, 40, 255, 0.05, 0.22, 1, 2.5); });
-  T.grass = canvasTex(256, (g, s) => {
-    g.fillStyle = '#d2d2d2'; g.fillRect(0, 0, s, s); blotches(g, s, 20, 15, 50, 0.07);
-    for (let i = 0; i < 14000; i++) { const v = Math.floor(rnd(140, 255)), x = Math.random() * s, y = Math.random() * s; g.strokeStyle = `rgba(${v},${v},${v},0.55)`; g.beginPath(); g.moveTo(x, y); g.lineTo(x + rnd(-1.5, 1.5), y - rnd(2, 6)); g.stroke(); }
+  T.metal = canvasTex(256, (g, s) => { for (let x = 0; x < s; x++) { const v = Math.floor(200 + 46 * Math.sin((x / s) * Math.PI * 2 * 8)); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(x, 0, 1, s); } blotches(g, s, 10, 20, 60, 0.05); speckle(g, s, 5000, 0, 255, 0.02, 0.07); });
+  T.asphalt = canvasTex(S, (g, s) => { g.fillStyle = '#bcbcbc'; g.fillRect(0, 0, s, s); blotches(g, s, 22, 40, 150, 0.07); speckle(g, s, 60000, 30, 255, 0.05, 0.22, 1, 2.6); cracks(g, s, 4, 0.22); });
+  T.grass = canvasTex(S, (g, s) => {
+    g.fillStyle = '#cfcfcf'; g.fillRect(0, 0, s, s); blotches(g, s, 44, 20, 90, 0.07);
+    for (let i = 0; i < 52000; i++) { const v = Math.floor(rnd(130, 255)), x = Math.random() * s, y = Math.random() * s; g.strokeStyle = `rgba(${v},${v},${v},0.5)`; g.beginPath(); g.moveTo(x, y); g.lineTo(x + rnd(-2, 2), y - rnd(2, 7)); g.stroke(); }
   });
   T.crop = canvasTex(128, (g, s) => { g.fillStyle = '#d8d8d8'; g.fillRect(0, 0, s, s); for (let i = 0; i < 900; i++) { const v = Math.floor(rnd(150, 255)), x = Math.random() * s; g.fillStyle = `rgba(${v},${v},${v},0.7)`; g.fillRect(x, Math.random() * s, 1.5, rnd(6, 20)); } });
-  T.pave = canvasTex(256, (g, s) => { g.fillStyle = '#9a9a9a'; g.fillRect(0, 0, s, s); const n = 4, w = s / n; for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const v = Math.floor(rnd(215, 245)); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(i * w + 2, j * w + 2, w - 4, w - 4); } speckle(g, s, 5000, 0, 255, 0.03, 0.09); });
-  T.dirt = canvasTex(256, (g, s) => { g.fillStyle = '#cfcfcf'; g.fillRect(0, 0, s, s); blotches(g, s, 26, 12, 40, 0.1); speckle(g, s, 12000, 30, 255, 0.05, 0.2); });
+  T.pave = canvasTex(S, (g, s) => {
+    g.fillStyle = '#8a8a8a'; g.fillRect(0, 0, s, s);
+    const n = 4, w = s / n;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const v = Math.floor(rnd(208, 244)); g.fillStyle = `rgb(${v},${v},${v})`; g.beginPath(); g.roundRect(i * w + 3, j * w + 3, w - 6, w - 6, 4); g.fill(); }
+    blotches(g, s, 18, 20, 80, 0.05); speckle(g, s, 26000, 0, 255, 0.02, 0.09);
+  });
+  T.dirt = canvasTex(S, (g, s) => {
+    g.fillStyle = '#c9c9c9'; g.fillRect(0, 0, s, s); blotches(g, s, 60, 14, 70, 0.1); speckle(g, s, 48000, 30, 255, 0.05, 0.2);
+    for (let i = 0; i < 220; i++) { const v = Math.floor(rnd(170, 250)); g.fillStyle = `rgba(${v},${v},${v},0.8)`; g.beginPath(); g.ellipse(Math.random() * s, Math.random() * s, rnd(1.5, 4.5), rnd(1, 3), rnd(0, 3), 0, 6.3); g.fill(); }
+  });
+  // matching normal maps: brightness is treated as height
+  for (const [k, st] of [['plaster', 2.5], ['brick', 5], ['concrete', 2.5], ['wood', 4], ['roof', 5], ['metal', 6], ['asphalt', 3], ['grass', 2.5], ['pave', 5], ['dirt', 4]]) T[k + 'N'] = normalFrom(T[k], st);
   T.waterN = canvasTex(256, (g, s) => {
     const waves = [];
     for (let i = 0; i < 18; i++) {
@@ -157,12 +201,13 @@ function makeTextures() {
   return T;
 }
 function makeMaterials(T) {
-  const std = (map, o = {}) => new THREE.MeshStandardMaterial(Object.assign({ map, vertexColors: true, roughness: 0.92, metalness: 0 }, o));
+  const std = (map, o = {}, nm, ns = 1) => new THREE.MeshStandardMaterial(Object.assign({ map, vertexColors: true, roughness: 0.92, metalness: 0 }, nm ? { normalMap: nm, normalScale: new THREE.Vector2(ns, ns) } : {}, o));
   const M = {};
-  M[MAT.PLASTER] = std(T.plaster); M[MAT.BRICK] = std(T.brick); M[MAT.CONCRETE] = std(T.concrete); M[MAT.WOOD] = std(T.wood, { roughness: 0.85 });
-  M[MAT.ROOF] = std(T.roof, { roughness: 0.8 }); M[MAT.METAL] = std(T.metal, { roughness: 0.5, metalness: 0.35 }); M[MAT.TRIM] = std(null, { roughness: 0.45 });
-  M[MAT.PAINT] = std(null, { roughness: 0.3, metalness: 0.25 }); M[MAT.ASPHALT] = std(T.asphalt, { roughness: 0.95 }); M[MAT.GRASS] = std(T.grass, { roughness: 1 });
-  M[MAT.CROP] = std(T.crop, { roughness: 1 }); M[MAT.PAVE] = std(T.pave); M[MAT.DIRT] = std(T.dirt, { roughness: 1 });
+  M[MAT.PLASTER] = std(T.plaster, {}, T.plasterN, 0.5); M[MAT.BRICK] = std(T.brick, { roughness: 0.9 }, T.brickN, 1.1); M[MAT.CONCRETE] = std(T.concrete, {}, T.concreteN, 0.6);
+  M[MAT.WOOD] = std(T.wood, { roughness: 0.82 }, T.woodN, 0.8); M[MAT.ROOF] = std(T.roof, { roughness: 0.8 }, T.roofN, 1.2);
+  M[MAT.METAL] = std(T.metal, { roughness: 0.48, metalness: 0.4 }, T.metalN, 1.0); M[MAT.TRIM] = std(null, { roughness: 0.45 });
+  M[MAT.PAINT] = std(null, { roughness: 0.3, metalness: 0.25 }); M[MAT.ASPHALT] = std(T.asphalt, { roughness: 0.93 }, T.asphaltN, 0.55); M[MAT.GRASS] = std(T.grass, { roughness: 1 }, T.grassN, 0.4);
+  M[MAT.CROP] = std(T.crop, { roughness: 1 }); M[MAT.PAVE] = std(T.pave, {}, T.paveN, 0.9); M[MAT.DIRT] = std(T.dirt, { roughness: 1 }, T.dirtN, 0.7);
   M[MAT.LIGHT] = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff0d2, emissiveIntensity: 2.4, roughness: 0.4 });
   return M;
 }
@@ -254,13 +299,20 @@ export class Renderer {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
     if (this.composer) { this.composer.setPixelRatio(this.renderer.getPixelRatio()); this.composer.setSize(w, h); }
+    if (this.gradePass) { const pr = this.renderer.getPixelRatio(); this.gradePass.uniforms.uPx.value.set(1 / (w * pr), 1 / (h * pr)); }
   }
   setTint(r, g, b, a) { if (this.gradePass) this.gradePass.uniforms.uTintMix.value.set(r, g, b, a); }
   setupSky() {
     const mat = new THREE.ShaderMaterial({
-      uniforms: { top: { value: SKY.top }, horizon: { value: SKY.horizon }, bottom: { value: SKY.bottom }, sunDir: { value: SUN_DIR }, sunCol: { value: new THREE.Color(1.0, 0.86, 0.62) }, haze: { value: 0.35 } },
+      uniforms: { top: { value: SKY.top }, horizon: { value: SKY.horizon }, bottom: { value: SKY.bottom }, sunDir: { value: SUN_DIR }, sunCol: { value: new THREE.Color(1.0, 0.86, 0.62) }, haze: { value: 0.35 },
+        uTime: { value: 0 }, cover: { value: 0.46 }, cloudLit: { value: new THREE.Color(1, 1, 1) }, cloudShade: { value: new THREE.Color(0.62, 0.68, 0.78) } },
       vertexShader: 'varying vec3 vDir; void main(){ vDir = position; vec4 p = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position = p.xyww; }',
-      fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform vec3 bottom; uniform vec3 sunDir; uniform vec3 sunCol; uniform float haze; varying vec3 vDir;
+      fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform vec3 bottom; uniform vec3 sunDir; uniform vec3 sunCol; uniform float haze;
+        uniform float uTime; uniform float cover; uniform vec3 cloudLit; uniform vec3 cloudShade; varying vec3 vDir;
+        float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+        float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
+        float fbm(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++){ s += a * vnoise(p); p = p * 2.03 + vec2(11.3, 7.7); a *= 0.5; } return s; }
         void main(){ vec3 d = normalize(vDir); float h = d.y;
           vec3 col = h > 0.0 ? mix(horizon, top, pow(min(h * 1.25, 1.0), 0.62)) : mix(horizon, bottom, pow(min(-h * 3.0, 1.0), 0.5));
           float s = max(dot(d, sunDir), 0.0), low = 1.0 - clamp(sunDir.y * 1.6, 0.0, 1.0);
@@ -269,8 +321,20 @@ export class Renderer {
           float az = max(dot(hd, hs), 0.0), band = exp(-abs(h) * 9.0);
           col = mix(col, sunCol * 1.05, band * pow(az, 3.0) * (0.18 + 0.5 * low));
           col = mix(col, horizon * 1.06, band * haze);
-          col += sunCol * (pow(s, 1400.0) * 9.0 + pow(s, 90.0) * 0.5 + pow(s, 9.0) * (0.12 + 0.25 * low));
           col *= 1.0 - 0.12 * clamp(h, 0.0, 1.0);
+          // cloud deck: two FBM layers projected on a dome, lit from the sun side
+          if (h > 0.0) {
+            vec2 uv = d.xz / (h + 0.13) * 0.9 + vec2(uTime * 0.0045, uTime * 0.0016);
+            float n = fbm(uv), n2 = fbm(uv * 3.1 + 4.0);
+            float dens = smoothstep(cover, cover + 0.26, n + n2 * 0.16);
+            float nl = fbm(uv + hs * 0.16);
+            float lit = clamp((n - nl) * 3.2 + 0.55, 0.0, 1.0);
+            vec3 cc = mix(cloudShade, cloudLit, lit) + sunCol * pow(s, 5.0) * 0.3 * (1.0 - dens * 0.6);
+            col = mix(col, cc, dens * smoothstep(0.0, 0.2, h) * 0.93);
+            float wisp = smoothstep(0.52, 0.8, fbm(uv * 0.45 + vec2(7.0, uTime * 0.002))) * 0.25;
+            col = mix(col, cloudLit, wisp * smoothstep(0.05, 0.4, h) * (1.0 - dens));
+          }
+          col += sunCol * (pow(s, 1400.0) * 9.0 + pow(s, 90.0) * 0.5 + pow(s, 9.0) * (0.12 + 0.25 * low));
           gl_FragColor = vec4(col, 1.0);
           #include <colorspace_fragment>
         }`,
@@ -292,6 +356,7 @@ export class Renderer {
     this.clouds = new THREE.Mesh(new THREE.PlaneGeometry(4200, 4200), cloudMat);
     this.clouds.rotation.x = Math.PI / 2; this.clouds.position.set(SIZE / 2, 300, SIZE / 2); this.clouds.userData.noAO = true;
     this.scene.add(this.clouds);
+    this.clouds.visible = false; this.clouds2.visible = false;
   }
   updateEnv() {
     const pm = new THREE.PMREMGenerator(this.renderer), envScene = new THREE.Scene();
@@ -316,6 +381,7 @@ export class Renderer {
     this.fogBase.setHex(P.hor).lerp(new THREE.Color(P.top), 0.08); this.scene.fog.color.copy(this.fogBase);
     if (this.gradePass) this.gradePass.uniforms.uTint.value.set(...P.tint);
     this.cloudMat.color.setHex(P.cloud); this.clouds2.material.color.setHex(P.cloud);
+    { const U = this.skyMat.uniforms; U.cloudLit.value.setHex(P.cloud); U.cloudShade.value.setHex(golden ? 0x9a7f8c : 0x9eadc4); U.cover.value = 0.42 + h2 * 0.12; }
     this.renderer.toneMappingExposure = P.exp;
     this.golden = golden;
     this.updateEnv();
@@ -400,7 +466,7 @@ export class Renderer {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     g.setIndex(idx); g.computeVertexNormals();
-    const ground = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: this.T.grass, vertexColors: true, roughness: 1 }));
+    const ground = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: this.T.grass, normalMap: this.T.grassN, normalScale: new THREE.Vector2(0.45, 0.45), vertexColors: true, roughness: 1 }));
     ground.receiveShadow = true;
     this.world.add(ground);
     // ground heightmap for water depth colour + shoreline foam
@@ -756,6 +822,7 @@ export class Renderer {
     if (this.grassU) this.grassU.uCam.value.set(focus.x, focus.z);
     this.updatePollen(camPos);
     this.sky.position.copy(camPos);
+    this.skyMat.uniforms.uTime.value = this.time;
     this.clouds.position.x = camPos.x; this.clouds.position.z = camPos.z;
     this.T.cloud.offset.set(this.time * 0.0016 + camPos.x / 1900, this.time * 0.0004 + camPos.z / 1900);
     this.clouds2.position.x = camPos.x; this.clouds2.position.z = camPos.z;
