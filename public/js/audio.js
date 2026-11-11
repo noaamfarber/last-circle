@@ -144,7 +144,7 @@ export class Audio {
   gun(k, pos, own, opt = {}) {
     if (!this.ctx) return;
     const P = GUNS[k] || GUNS.rifle;
-    const v = this.voice(own ? null : pos, { ref: 16, roll: 0.9, max: 900, air: 260, send: P.send, gain: own ? 0.55 : 1, occluded: opt.occluded, gun: true });
+    const v = this.voice(own ? null : pos, { ref: 16, roll: 0.9, max: 900, air: 260, send: P.send, gain: own ? 0.42 : 0.85, occluded: opt.occluded, gun: true });
     if (!v) return;
     const r = R(0.95, 1.05), d = v.d, far = own ? 0 : Math.min(1, d / 220), crackG = Math.exp(-Math.max(0, d - 70) / 130);
     this.n(v, 0, { type: 'highpass', f: P.crack[0] * r, d: P.crack[1], g: P.crack[2] * crackG, q: 0.5 });
@@ -251,12 +251,12 @@ export class Audio {
   }
   hurt() {
     const v = this.voice(null, { send: 0.1, ui: true }); if (!v) return;
-    this.o(v, 0, { f: 130, f2: 55, d: 0.16, g: 0.5 }); this.n(v, 0, { type: 'lowpass', f: 420, d: 0.12, g: 0.4 });
+    this.o(v, 0, { f: 130, f2: 60, d: 0.12, g: 0.22 }); this.n(v, 0, { type: 'lowpass', f: 420, d: 0.09, g: 0.16 });
     const now = this.ctx.currentTime, f = this.duck.frequency;
-    f.cancelScheduledValues(now); f.setValueAtTime(900, now); f.exponentialRampToValueAtTime(Math.max(1500, 20000 - this.env.lowHp * 16500), now + 0.5);
+    f.cancelScheduledValues(now); f.setValueAtTime(2500, now); f.exponentialRampToValueAtTime(Math.max(4000, 20000 - this.env.lowHp * 9000), now + 0.4);
     this.duckUntil = now + 0.55;
   }
-  death() { const v = this.voice(null, { send: 0.4, ui: true }); if (!v) return; this.o(v, 0, { f: 220, f2: 60, d: 1.1, g: 0.3 }); this.o(v, 0, { f: 330, f2: 82, d: 1.1, g: 0.16 }); this.n(v, 0, { type: 'lowpass', f: 600, f2: 120, d: 0.9, g: 0.3, buf: this.pink }); }
+  death() { const v = this.voice(null, { send: 0.3, ui: true }); if (!v) return; this.o(v, 0, { type: 'triangle', f: 392, f2: 330, d: 0.5, a: 0.02, g: 0.07 }); this.o(v, 0.3, { type: 'triangle', f: 294, f2: 247, d: 0.8, a: 0.02, g: 0.07 }); }
   victory() {
     const v = this.voice(null, { send: 0.5, ui: true }); if (!v) return;
     [523, 659, 784, 1047, 1319].forEach((f, i) => { this.o(v, i * 0.13, { type: 'triangle', f, d: 0.7, a: 0.01, g: 0.12 }); this.o(v, i * 0.13, { f: f * 2, d: 0.4, g: 0.04 }); });
@@ -264,8 +264,7 @@ export class Audio {
   }
   alarm() {
     const v = this.voice(null, { send: 0.35, ui: true }); if (!v) return;
-    for (let i = 0; i < 3; i++) this.o(v, i * 0.62, { type: 'sawtooth', f: 520, f2: 370, d: 0.5, a: 0.03, g: 0.07, lp: 1500 });
-    this.n(v, 0, { type: 'lowpass', f: 160, a: 0.4, d: 2.2, g: 0.3, buf: this.brown });
+    for (let i = 0; i < 2; i++) { this.o(v, i * 0.5, { type: 'triangle', f: 587, d: 0.35, a: 0.02, g: 0.05 }); this.o(v, i * 0.5 + 0.18, { type: 'triangle', f: 440, d: 0.45, a: 0.02, g: 0.05 }); }
   }
   drop() { const v = this.voice(null, { send: 0.2, ui: true }); if (!v) return; this.o(v, 0, { f: 1000, d: 0.09, g: 0.08 }); this.o(v, 0.16, { f: 1000, d: 0.09, g: 0.08 }); this.o(v, 0.32, { f: 1320, d: 0.18, g: 0.08 }); }
   uiClick() { const v = this.voice(null, { send: 0, ui: true }); if (v) { this.o(v, 0, { type: 'triangle', f: 760, f2: 1040, d: 0.05, g: 0.06 }); } }
@@ -278,15 +277,15 @@ export class Audio {
     const noise = (buf, type, f, q) => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; const fl = ctx.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; s.connect(fl); s.start(); srcs.push(s); return fl; };
     const lfo = (rate, depth, param) => { const o = ctx.createOscillator(); o.frequency.value = rate; const d = ctx.createGain(); d.gain.value = depth; o.connect(d); d.connect(param); o.start(); srcs.push(o); };
     let base = 0.3;
-    if (name === 'wind') { const f = noise(this.pink, 'bandpass', 420, 0.6); lfo(0.13, 170, f.frequency); lfo(0.31, 60, f.frequency); const a = ctx.createGain(); a.gain.value = 0.8; lfo(0.09, 0.25, a.gain); f.connect(a); a.connect(g); base = 0.4; }
-    else if (name === 'gust') { const f = noise(this.white, 'bandpass', 1100, 0.4); lfo(0.7, 260, f.frequency); f.connect(g); base = 0.42; }
+    if (name === 'wind') { const f = noise(this.brown, 'lowpass', 300, 0.5); lfo(0.13, 110, f.frequency); lfo(0.31, 40, f.frequency); const a = ctx.createGain(); a.gain.value = 0.7; lfo(0.09, 0.3, a.gain); f.connect(a); a.connect(g); base = 0.1; }
+    else if (name === 'gust') { const f = noise(this.pink, 'bandpass', 700, 0.5); lfo(0.7, 180, f.frequency); f.connect(g); base = 0.3; }
     else if (name === 'engine') {
       const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 240;
       for (const [type, fr] of [['sawtooth', 55], ['sawtooth', 55.7], ['square', 27.5]]) { const o = ctx.createOscillator(); o.type = type; o.frequency.value = fr; o.connect(lp); o.start(); srcs.push(o); }
       const am = ctx.createGain(); am.gain.value = 0.7; lfo(16, 0.3, am.gain); lp.connect(am); am.connect(g);
       const air = noise(this.pink, 'lowpass', 500, 0.3); const ag = ctx.createGain(); ag.gain.value = 0.5; air.connect(ag); ag.connect(g); base = 0.34;
-    } else if (name === 'zone') { const f = noise(this.brown, 'lowpass', 220, 0.4); f.connect(g); const o = ctx.createOscillator(); o.frequency.value = 50; const og = ctx.createGain(); og.gain.value = 0.1; o.connect(og); og.connect(g); o.start(); srcs.push(o); base = 0.6; }
-    else if (name === 'water') { const f = noise(this.pink, 'bandpass', 650, 0.35); const a = ctx.createGain(); a.gain.value = 0.7; lfo(0.11, 0.3, a.gain); f.connect(a); a.connect(g); const h = noise(this.white, 'highpass', 4500, 0.3); const hg = ctx.createGain(); hg.gain.value = 0.06; lfo(0.17, 0.04, hg.gain); h.connect(hg); hg.connect(g); base = 0.4; }
+    } else if (name === 'zone') { const f = noise(this.brown, 'lowpass', 200, 0.4); f.connect(g); base = 0.22; }
+    else if (name === 'water') { const f = noise(this.pink, 'lowpass', 520, 0.4); const a = ctx.createGain(); a.gain.value = 0.6; lfo(0.11, 0.35, a.gain); f.connect(a); a.connect(g); base = 0.12; }
     return (this.loops[name] = { g, srcs, base });
   }
   _lvl(name, level) {
@@ -322,7 +321,7 @@ export class Audio {
       if (now > v.end + 0.4) { for (const n of v.nodes) { try { n.disconnect(); } catch { /* ignore */ } } this.voices.splice(i, 1); }
     }
     const st = E.state, ground = st === 'ground', inside = E.indoor > 0.5;
-    this._lvl('wind', st === 'sky' ? 0.3 : st === 'glide' ? 0.55 : st === 'plane' ? 0.6 : ground ? 0.5 * (inside ? 0.3 : 1) : 0);
+    this._lvl('wind', st === 'sky' ? 0.6 : st === 'glide' ? 1 : st === 'plane' ? 1 : ground ? 0.5 * (inside ? 0.3 : 1) : 0);
     this._lvl('gust', st === 'sky' ? 1 : st === 'glide' ? 0.4 : 0);
     this._lvl('engine', st === 'plane' ? 1 : 0);
     this._lvl('zone', E.storm ? 1 : 0);
@@ -330,19 +329,19 @@ export class Audio {
     this.ambLP.frequency.setTargetAtTime(inside ? 1400 : 18000, now, 0.3);
     this.revInG.gain.setTargetAtTime(inside ? 0.5 : 0, now, 0.2);
     this.revOutG.gain.setTargetAtTime(inside ? 0.18 : 0.55, now, 0.2);
-    if (now > this.duckUntil) this.duck.frequency.setTargetAtTime(20000 - E.lowHp * 16500, now, 0.25);
-    if (E.lowHp > 0.05) {
+    if (now > this.duckUntil) this.duck.frequency.setTargetAtTime(20000 - E.lowHp * 9000, now, 0.25);
+    if (E.lowHp > 0.4) {
       this.beatT -= dt;
       if (this.beatT <= 0) {
         this.beatT = 1.0 - E.lowHp * 0.35;
         const v = this.voice(null, { send: 0, ui: true });
-        if (v) { this.o(v, 0, { f: 62, f2: 40, d: 0.13, g: 0.55 * E.lowHp + 0.15 }); this.o(v, 0.17, { f: 56, f2: 38, d: 0.12, g: 0.4 * E.lowHp + 0.1 }); }
+        if (v) { this.o(v, 0, { f: 62, f2: 40, d: 0.12, g: 0.16 * E.lowHp + 0.04 }); this.o(v, 0.17, { f: 56, f2: 38, d: 0.11, g: 0.11 * E.lowHp + 0.03 }); }
       }
     }
     if (ground && !E.storm && !inside) { this.birdT -= dt; if (this.birdT <= 0) { this.birdT = R(1.5, 6.5); this.bird(); } }
     if (E.storm) {
       this.crackT -= dt;
-      if (this.crackT <= 0) { this.crackT = R(0.15, 1.1); const v = this.voice(null, { send: 0.3 }); if (v) { this.n(v, 0, { type: 'highpass', f: R(3000, 6000), d: R(0.02, 0.07), g: R(0.04, 0.12) }); if (Math.random() < 0.25) this.o(v, 0, { type: 'sawtooth', f: R(80, 140), f2: 50, d: 0.3, g: 0.06, lp: 400 }); } }
+      if (this.crackT <= 0) { this.crackT = R(0.6, 2.4); const v = this.voice(null, { send: 0.2 }); if (v) this.n(v, 0, { type: 'highpass', f: R(3000, 5000), d: R(0.02, 0.05), g: R(0.015, 0.04) }); }
     }
   }
 }

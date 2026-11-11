@@ -11,6 +11,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { SIZE, MAT, RARITY, AMMO, WKEYS, terrainH, riverX, raycast } from '/shared/sim.js';
 import { buildCars, StreetProps, planPaths, buildPaths, buildPebbles, buildWheat } from './decor.js';
+import { gunGeos, gunMat } from './characters.js';
 
 // final colour grade + vignette (runs after tone mapping, in display space)
 const GradeShader = {
@@ -180,21 +181,6 @@ function bx(w, h, d, x, y, z, hex, rx = 0) {
   g.translate(x, y, z);
   return colored(g, hex);
 }
-const GUN_PARTS = {
-  smg: [[0.07, 0.11, 0.36, 0, 0.02, -0.12, 'b'], [0.035, 0.035, 0.16, 0, 0.04, -0.38, 'm'], [0.05, 0.17, 0.06, 0, -0.09, -0.16, 'b'], [0.05, 0.12, 0.06, 0, -0.07, 0.02, 'b'], [0.035, 0.05, 0.2, 0, 0.03, 0.15, 'm'], [0.076, 0.022, 0.22, 0, 0.085, -0.12, 'a']],
-  shotgun: [[0.07, 0.1, 0.3, 0, 0.02, -0.08, 'b'], [0.05, 0.05, 0.62, 0, 0.05, -0.52, 'm'], [0.045, 0.04, 0.5, 0, -0.01, -0.46, 'm'], [0.08, 0.075, 0.18, 0, -0.01, -0.44, 'w'], [0.06, 0.12, 0.32, 0, -0.03, 0.2, 'w'], [0.076, 0.022, 0.26, 0, 0.08, -0.1, 'a']],
-  rifle: [[0.07, 0.12, 0.42, 0, 0.02, -0.14, 'b'], [0.065, 0.085, 0.26, 0, 0.03, -0.47, 'b'], [0.03, 0.03, 0.2, 0, 0.04, -0.69, 'm'], [0.05, 0.2, 0.08, 0, -0.11, -0.2, 'b', -0.25], [0.05, 0.12, 0.06, 0, -0.07, 0.04, 'b'], [0.06, 0.11, 0.26, 0, 0.0, 0.21, 'b'], [0.076, 0.03, 0.34, 0, 0.1, -0.2, 'a']],
-  sniper: [[0.07, 0.1, 0.4, 0, 0.02, -0.1, 'b'], [0.035, 0.035, 0.72, 0, 0.04, -0.64, 'm'], [0.055, 0.055, 0.09, 0, 0.04, -1.0, 'm'], [0.065, 0.065, 0.36, 0, 0.15, -0.12, 'a'], [0.085, 0.085, 0.06, 0, 0.15, -0.32, 'm'], [0.085, 0.085, 0.06, 0, 0.15, 0.07, 'm'], [0.05, 0.1, 0.07, 0, -0.06, -0.12, 'b'], [0.05, 0.12, 0.06, 0, -0.07, 0.05, 'b'], [0.07, 0.14, 0.34, 0, -0.01, 0.25, 'o']],
-};
-const GUN_COL = { b: 0x2c3036, m: 0x5a5f66, w: 0x7a5232, o: 0x4d5a36, a: 0xffffff };
-const gunGeoCache = {};
-export function gunGeos(k) {
-  if (gunGeoCache[k]) return gunGeoCache[k];
-  const base = [], acc = [];
-  for (const p of GUN_PARTS[k]) (p[6] === 'a' ? acc : base).push(bx(p[0], p[1], p[2], p[3], p[4], p[5], GUN_COL[p[6]], p[7] || 0));
-  return (gunGeoCache[k] = { base: mergeGeometries(base), acc: mergeGeometries(acc) });
-}
-
 /* ---------------- renderer ---------------- */
 export class Renderer {
   constructor(canvas) {
@@ -837,7 +823,7 @@ class ItemsView {
     const CAP = 1500;
     const mk = (geo, m) => { const im = new THREE.InstancedMesh(geo, m, CAP); im.count = 0; im.frustumCulled = false; im.castShadow = true; R.dyn.add(im); return im; };
     this.w = {};
-    for (const k of WKEYS) { const g = gunGeos(k); this.w[k] = { base: mk(g.base, mat), acc: mk(g.acc, accMat) }; }
+    for (const k of WKEYS) { const g = gunGeos(k); this.w[k] = { base: mk(g.base, gunMat), acc: mk(g.acc, accMat) }; }
     this.ammo = mk(colored(new THREE.BoxGeometry(0.34, 0.2, 0.24), 0xffffff), mat);
     this.bandage = mk(mergeGeometries([colored(new THREE.CylinderGeometry(0.11, 0.11, 0.26, 12).rotateZ(Math.PI / 2), 0xf1ebe0), colored(new THREE.CylinderGeometry(0.112, 0.112, 0.06, 12).rotateZ(Math.PI / 2), 0xe58f8f)]), mat);
     this.medkit = mk(mergeGeometries([bx(0.42, 0.26, 0.3, 0, 0, 0, 0xd8d8d8), bx(0.06, 0.18, 0.31, 0, 0, 0, 0xe53935), bx(0.18, 0.06, 0.31, 0, 0, 0, 0xe53935), bx(0.12, 0.04, 0.05, 0, 0.15, 0, 0x555555)]), mat);
@@ -976,250 +962,6 @@ function buildDrop() {
   beacon.position.y = -30; beacon.userData.noAO = true; g.add(beacon);
   g.traverse(n => { if (n.isMesh) n.castShadow = true; });
   return g;
-}
-
-/* ---------------- characters ---------------- */
-const SKINS = ['#f1c9a5', '#d9a77e', '#b07a52', '#7d5136', '#e8b98f'];
-const matCache = new Map();
-function cmat(color, rough = 0.8, metal = 0, emissive) {
-  const k = color + '|' + rough + '|' + metal + '|' + (emissive || '');
-  let m = matCache.get(k);
-  if (!m) { m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal }); if (emissive) m.emissive = new THREE.Color(emissive); matCache.set(k, m); }
-  return m;
-}
-const PANTS = ['#3b4048', '#4a4436', '#33402f', '#2f3a4a', '#4d3f36'];
-const PACKS = ['#4b4f3a', '#5a4632', '#3d4a52', '#5b5a4a'];
-const HAIR = ['#2a1d14', '#4a3020', '#7a5230', '#c9a060', '#1a1a1a', '#8a3a20'];
-const rbCache = new Map();
-function rbox(w, h, d) {
-  const k = w + '|' + h + '|' + d;
-  let g = rbCache.get(k);
-  if (!g) { g = new RoundedBoxGeometry(w, h, d, 2, Math.min(w, h, d) * 0.32); g.userData.shared = true; rbCache.set(k, g); }
-  return g;
-}
-function part(parent, w, h, d, x, y, z, m) { const mesh = new THREE.Mesh(rbox(w, h, d), m); mesh.position.set(x, y, z); mesh.castShadow = true; parent.add(mesh); return mesh; }
-const gunBaseMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.45 });
-const rarityMats = RARITY.map(r => new THREE.MeshStandardMaterial({ color: r.color, roughness: 0.35, metalness: 0.3, emissive: new THREE.Color(r.color).multiplyScalar(0.25) }));
-const lerp = (a, b, t) => a + (b - a) * t;
-const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
-function angLerp(a, b, t) { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return a + d * t; }
-
-export class CharacterView {
-  constructor(R, { color, name, tag }) {
-    this.R = R;
-    const root = this.root = new THREE.Group();
-    const seed = [...(name || 'x')].reduce((a, c) => a + c.charCodeAt(0), 0);
-    const base = new THREE.Color(color);
-    const outfit = cmat(color, 0.78), skin = cmat(SKINS[seed % SKINS.length], 0.62);
-    const pants = cmat(PANTS[seed % PANTS.length], 0.9), boots = cmat('#2a211b', 0.8), sole = cmat('#151515', 0.9), glove = cmat('#23262b', 0.7);
-    const vest = cmat(base.clone().multiplyScalar(0.5).getStyle(), 0.75), strap = cmat('#3a332a', 0.85), pad = cmat('#30353c', 0.7);
-    const pack = cmat(PACKS[seed % PACKS.length], 0.9), roll = cmat('#7d6a4f', 0.95), helm = cmat(base.clone().multiplyScalar(0.72).getStyle(), 0.45, 0.15);
-    const goggle = cmat('#1b2b38', 0.12, 0.6), eye = cmat('#1a1410', 0.4), lens = cmat('#5fb8e8', 0.1, 0.4, '#123548');
-    this.hips = new THREE.Group(); this.hips.position.y = 0.94; root.add(this.hips);
-    part(this.hips, 0.36, 0.2, 0.23, 0, 0.02, 0, pants);
-    part(this.hips, 0.39, 0.065, 0.26, 0, 0.1, 0, strap);
-    part(this.hips, 0.08, 0.06, 0.03, 0, 0.1, -0.135, cmat('#b89a5a', 0.4, 0.6));
-    this.legs = [-1, 1].map(s => {
-      const thigh = new THREE.Group(); thigh.position.set(0.1 * s, -0.04, 0); this.hips.add(thigh);
-      part(thigh, 0.17, 0.47, 0.19, 0, -0.23, 0, pants);
-      part(thigh, 0.07, 0.12, 0.05, 0.09 * s, -0.2, -0.02, strap);
-      const knee = new THREE.Group(); knee.position.y = -0.46; thigh.add(knee);
-      part(knee, 0.12, 0.1, 0.06, 0, -0.02, -0.095, pad);
-      part(knee, 0.15, 0.42, 0.17, 0, -0.21, 0, pants);
-      part(knee, 0.17, 0.12, 0.29, 0, -0.41, -0.045, boots);
-      part(knee, 0.175, 0.035, 0.3, 0, -0.47, -0.045, sole);
-      return { thigh, knee };
-    });
-    this.spine = new THREE.Group(); this.spine.position.y = 0.08; this.hips.add(this.spine);
-    part(this.spine, 0.42, 0.55, 0.24, 0, 0.3, 0, outfit);
-    part(this.spine, 0.46, 0.34, 0.29, 0, 0.38, 0, vest);
-    for (const px of [-0.12, 0.12]) part(this.spine, 0.11, 0.09, 0.04, px, 0.3, -0.155, vest);
-    part(this.spine, 0.06, 0.4, 0.3, 0.1, 0.42, 0, strap);
-    for (const s of [-1, 1]) part(this.spine, 0.16, 0.09, 0.22, 0.27 * s, 0.58, 0, vest);
-    part(this.spine, 0.34, 0.44, 0.18, 0, 0.33, 0.215, pack);
-    part(this.spine, 0.26, 0.16, 0.06, 0, 0.26, 0.32, pack);
-    part(this.spine, 0.4, 0.11, 0.12, 0, 0.6, 0.25, roll);
-    this.neck = new THREE.Group(); this.neck.position.y = 0.6; this.spine.add(this.neck);
-    part(this.neck, 0.11, 0.08, 0.11, 0, 0.02, 0, skin);
-    part(this.neck, 0.25, 0.27, 0.25, 0, 0.17, 0, skin);
-    for (const ex of [-0.055, 0.055]) part(this.neck, 0.035, 0.035, 0.02, ex, 0.19, -0.126, eye);
-    part(this.neck, 0.08, 0.018, 0.02, 0, 0.115, -0.126, cmat('#5a3a32', 0.6));
-    const hair = cmat(HAIR[(seed >> 1) % HAIR.length], 0.85), N = this.neck, look = seed % 5;
-    if (look === 0) { // helmet + goggles
-      part(N, 0.29, 0.15, 0.3, 0, 0.31, 0.01, helm); part(N, 0.31, 0.035, 0.31, 0, 0.245, 0.012, helm);
-      part(N, 0.27, 0.06, 0.03, 0, 0.29, -0.158, goggle);
-      for (const lx of [-0.06, 0.06]) part(N, 0.075, 0.045, 0.012, lx, 0.29, -0.175, lens);
-    } else if (look === 1) { // cap
-      part(N, 0.27, 0.11, 0.27, 0, 0.31, 0.005, helm); part(N, 0.23, 0.025, 0.15, 0, 0.265, -0.18, helm);
-      part(N, 0.05, 0.03, 0.05, 0, 0.37, 0.005, vest); part(N, 0.26, 0.09, 0.07, 0, 0.21, 0.105, hair);
-    } else if (look === 2) { // beanie
-      const bm = cmat(['#c0392b', '#2e4a62', '#3f5a3a', '#d8a23a', '#4a4a4a'][seed % 5], 0.95);
-      part(N, 0.275, 0.17, 0.28, 0, 0.33, 0.005, bm); part(N, 0.29, 0.06, 0.29, 0, 0.26, 0.005, bm);
-      part(N, 0.09, 0.09, 0.09, 0, 0.43, 0.01, cmat('#eeeeee', 0.95));
-    } else if (look === 3) { // short hair + headset
-      part(N, 0.27, 0.1, 0.27, 0, 0.3, 0.012, hair); part(N, 0.27, 0.13, 0.06, 0, 0.23, 0.11, hair);
-      const hs = cmat('#22252a', 0.5, 0.3);
-      part(N, 0.3, 0.035, 0.05, 0, 0.345, 0, hs);
-      for (const s of [-1, 1]) part(N, 0.045, 0.11, 0.11, 0.145 * s, 0.19, 0, hs);
-      part(N, 0.02, 0.02, 0.12, 0.15, 0.13, -0.08, hs);
-    } else { // bandana over hair
-      const bd = cmat(['#b03a2e', '#2f5f8a', '#3a3a3a', '#6b7a3a'][seed % 4], 0.9);
-      part(N, 0.27, 0.1, 0.27, 0, 0.31, 0.012, hair); part(N, 0.28, 0.055, 0.28, 0, 0.275, 0.008, bd);
-      part(N, 0.05, 0.13, 0.025, 0.04, 0.22, 0.15, bd); part(N, 0.05, 0.11, 0.025, -0.02, 0.21, 0.152, bd);
-    }
-    this.arms = [-1, 1].map(s => {
-      const sh = new THREE.Group(); sh.position.set(0.29 * s, 0.52, 0); this.spine.add(sh);
-      part(sh, 0.14, 0.31, 0.14, 0, -0.15, 0, outfit);
-      const el = new THREE.Group(); el.position.y = -0.3; sh.add(el);
-      part(el, 0.12, 0.28, 0.12, 0, -0.14, 0, outfit);
-      part(el, 0.125, 0.06, 0.125, 0, -0.26, 0, glove);
-      part(el, 0.11, 0.11, 0.12, 0, -0.33, 0, glove);
-      return { sh, el, s };
-    });
-    this.aim = new THREE.Group(); this.aim.position.set(0.24, 0.48, -0.06); this.spine.add(this.aim);
-    this.gun = new THREE.Group(); this.gun.position.set(0.07, -0.02, -0.26); this.gun.scale.setScalar(1.3); this.aim.add(this.gun);
-    this.glider = buildGlider(color); this.glider.visible = false; root.add(this.glider);
-    if (tag) { this.tag = makeTag(tag); this.tag.position.y = 2.25; root.add(this.tag); }
-    this.phase = 0; this.kick = 0; this.swap = 0; this.wcode = -1; this.deadT = -1; this.punch = 0; this.healPh = 0;
-    this.crouchS = 0; this.sprintS = 0; this.airS = 0; this.lean = 0; this.yaw = 0; this.hipYaw = 0; this.skyS = 0; this.glideS = 0; this.t = Math.random() * 10;
-    R.dyn.add(root);
-  }
-  setWeapon(code) {
-    if (code === this.wcode) return;
-    if (this.wcode !== -1) this.swap = 1;
-    this.wcode = code;
-    this.gun.clear();
-    if (!code) return;
-    const k = WKEYS[(code >> 3) - 1], r = code & 7;
-    if (!k) return;
-    const g = gunGeos(k);
-    const b = new THREE.Mesh(g.base, gunBaseMat), a = new THREE.Mesh(g.acc, rarityMats[Math.min(4, r)]);
-    b.castShadow = a.castShadow = true;
-    this.gun.add(b, a);
-  }
-  fire() { this.kick = 1; }
-  doPunch() { this.punch = 1; }
-  remove() { this.R.dyn.remove(this.root); }
-  // st: x,y,z,yaw,pitch,vx,vz,state,crouch,sprint,ads,onGround,reloading,healing,alive,hidden
-  update(dt, st) {
-    this.t += dt;
-    const r = this.root;
-    r.position.set(st.x, st.y, st.z);
-    this.yaw = st.snapYaw ? st.yaw : angLerp(this.yaw, st.yaw, 1 - Math.exp(-18 * dt));
-    r.rotation.y = this.yaw;
-    if (!st.alive) {
-      if (this.deadT < 0) this.deadT = 0;
-      this.deadT += dt;
-      const k = Math.min(1, this.deadT / 0.5), e = 1 - (1 - k) * (1 - k);
-      r.rotation.x = e * 1.45; r.position.y = st.y + 0.1 - e * 0.15 - Math.max(0, this.deadT - 5) * 0.4;
-      this.legs[0].thigh.rotation.x = lerp(this.legs[0].thigh.rotation.x, -0.3, k); this.legs[1].thigh.rotation.x = lerp(this.legs[1].thigh.rotation.x, 0.2, k);
-      this.arms[0].sh.rotation.z = lerp(this.arms[0].sh.rotation.z, 1.2, k); this.arms[1].sh.rotation.z = lerp(this.arms[1].sh.rotation.z, -1.2, k);
-      this.glider.visible = false;
-      r.visible = this.deadT < 7;
-      return;
-    }
-    this.deadT = -1; r.visible = true;
-    const sky = st.state === 'sky', glide = st.state === 'glide';
-    this.skyS = damp(this.skyS, sky ? 1 : 0, 8, dt); this.glideS = damp(this.glideS, glide ? 1 : 0, 8, dt);
-    this.glider.visible = this.glideS > 0.5;
-    if (this.glider.visible) this.glider.scale.setScalar(Math.min(1, this.glideS * 1.2));
-    const fwdX = -Math.sin(this.yaw), fwdZ = -Math.cos(this.yaw);
-    const vf = st.vx * fwdX + st.vz * fwdZ, vr = st.vx * -fwdZ + st.vz * fwdX, speed = Math.hypot(st.vx, st.vz);
-    const ground = !sky && !glide;
-    this.crouchS = damp(this.crouchS, ground && st.crouch ? 1 : 0, 14, dt);
-    this.sprintS = damp(this.sprintS, ground && st.sprint ? 1 : 0, 10, dt);
-    this.airS = damp(this.airS, ground && !st.onGround ? 1 : 0, 12, dt);
-    const move = ground ? Math.min(1, speed / 4.5) : 0;
-    this.phase += dt * speed * (1.7 + this.sprintS * 0.15 - this.crouchS * 0.2) * (vf < -0.4 ? -1 : 1);
-    const sw = Math.sin(this.phase), cw = Math.cos(this.phase);
-    const amp = move * (0.55 + this.sprintS * 0.35) * (1 - this.airS * 0.8);
-    const targetHipYaw = ground && speed > 0.6 ? Math.max(-0.7, Math.min(0.7, Math.atan2(vr, Math.abs(vf) + 0.01) * 0.7)) * (vf < -0.4 ? -1 : 1) : 0;
-    this.hipYaw = damp(this.hipYaw, targetHipYaw, 10, dt);
-    this.hips.rotation.y = this.hipYaw; this.spine.rotation.y = -this.hipYaw;
-    // legs
-    for (let i = 0; i < 2; i++) {
-      const L = this.legs[i], s = i === 0 ? 1 : -1;
-      let th = s * sw * 0.75 * amp, kn = Math.max(0, -s * cw) * 1.0 * amp + 0.05;
-      th = lerp(th, -1.15 + s * sw * 0.25 * move, this.crouchS); kn = lerp(kn, 1.75 - Math.max(0, s * cw) * 0.3 * move, this.crouchS);
-      th = lerp(th, -0.55 - s * 0.15, this.airS); kn = lerp(kn, 0.95, this.airS);
-      th = lerp(th, 0.25 + s * Math.sin(this.t * 7) * 0.08, this.skyS); kn = lerp(kn, 0.5, this.skyS);
-      th = lerp(th, -0.15 + Math.sin(this.t * 2 + i) * 0.12, this.glideS); kn = lerp(kn, 0.35, this.glideS);
-      L.thigh.rotation.x = th; L.knee.rotation.x = kn;
-      L.thigh.rotation.z = (this.skyS * 0.35 + this.glideS * 0.08) * (i === 0 ? -1 : 1);
-    }
-    const bob = Math.abs(sw) * 0.05 * amp;
-    this.hips.position.y = 0.94 - this.crouchS * 0.36 + bob + Math.sin(this.t * 2.1) * 0.006 * (1 - move);
-    // spine lean / aim pitch
-    const pitch = st.pitch || 0;
-    this.lean = damp(this.lean, ground ? this.sprintS * -0.32 - this.crouchS * 0.22 + (vf > 1 ? -0.06 : 0) : 0, 8, dt);
-    this.spine.rotation.x = this.lean + pitch * 0.3 * (1 - this.sprintS);
-    this.neck.rotation.x = pitch * 0.35 * (1 - this.sprintS);
-    // whole-body poses for skydive / glide
-    r.rotation.x = -1.25 * this.skyS - 0.35 * this.glideS;
-    // arms + weapon
-    const hasGun = this.wcode > 0;
-    this.kick = Math.max(0, this.kick - dt * 9); this.swap = Math.max(0, this.swap - dt * 3.5); this.punch = Math.max(0, this.punch - dt * 5);
-    const relT = st.reloading ? (this.t * 2.2) % 1 : 0, rel = st.reloading ? Math.sin(relT * Math.PI) : 0;
-    this.healPh = st.healing ? this.healPh + dt : 0;
-    const heal = st.healing ? 1 : 0;
-    const lower = Math.max(this.sprintS, heal, this.swap);
-    const aimPitch = pitch * (1 - this.sprintS) - this.sprintS * 0.65 - heal * 0.9 - this.swap * 1.3;
-    this.aim.rotation.x = aimPitch + this.kick * 0.12 - rel * 0.35;
-    this.aim.rotation.z = rel * 0.5 + this.sprintS * 0.35;
-    this.aim.rotation.y = this.sprintS * 0.5;
-    this.gun.position.z = -0.32 + this.kick * 0.07;
-    this.gun.visible = hasGun;
-    const swing = Math.sin(this.phase) * this.sprintS;
-    const [AL, AR] = this.arms;
-    if (hasGun) {
-      AR.sh.rotation.set(Math.PI / 2 + aimPitch * 0.9 - 0.35 + this.kick * 0.1 + swing * 0.3 * lower, 0, 0.12 + this.sprintS * 0.2);
-      AR.el.rotation.set(-0.9 + this.sprintS * 0.3, 0, 0);
-      AL.sh.rotation.set(Math.PI / 2 + aimPitch * 0.9 - 0.05 - rel * 0.9 - swing * 0.3 * lower, 0, -0.55 + this.sprintS * 0.15 - rel * 0.2);
-      AL.el.rotation.set(-0.35 - rel * 0.8 - heal * 0.7, 0, 0);
-    } else {
-      const guard = 1 - this.sprintS;
-      AR.sh.rotation.set(lerp(swing * 0.9, 1.25 + pitch * 0.5, guard) + this.punch * 0.6, 0, 0.15 * guard);
-      AR.el.rotation.set(lerp(-0.5, -1.6 + this.punch * 1.5, guard), 0, 0);
-      AL.sh.rotation.set(lerp(-swing * 0.9, 1.1 + pitch * 0.5, guard), 0, -0.15 * guard);
-      AL.el.rotation.set(lerp(-0.5, -1.7, guard), 0, 0);
-    }
-    if (this.skyS > 0.01) {
-      const k = this.skyS;
-      for (const A of this.arms) { A.sh.rotation.x = lerp(A.sh.rotation.x, 0.25 + Math.sin(this.t * 6 + A.s) * 0.06, k); A.sh.rotation.z = lerp(A.sh.rotation.z, A.s * 1.35, k); A.el.rotation.x = lerp(A.el.rotation.x, -0.35, k); }
-      this.aim.rotation.x = lerp(this.aim.rotation.x, -1.3, k);
-    }
-    if (this.glideS > 0.01) {
-      const k = this.glideS;
-      for (const A of this.arms) { A.sh.rotation.x = lerp(A.sh.rotation.x, Math.PI - 0.15, k); A.sh.rotation.z = lerp(A.sh.rotation.z, A.s * 0.35, k); A.el.rotation.x = lerp(A.el.rotation.x, -0.15, k); }
-      this.aim.rotation.x = lerp(this.aim.rotation.x, -1.3, k);
-      this.glider.rotation.z = Math.sin(this.t * 1.3) * 0.05 + (vr / 17) * 0.25;
-    }
-    if (this.tag) this.tag.visible = st.showTag !== false;
-  }
-}
-function buildGlider(color) {
-  const g = new THREE.Group();
-  const shape = new THREE.Shape(); shape.moveTo(0, -1.6); shape.lineTo(2.6, 0.9); shape.lineTo(0, 0.45); shape.lineTo(-2.6, 0.9); shape.closePath();
-  const wing = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshStandardMaterial({ color, roughness: 0.6, side: THREE.DoubleSide }));
-  wing.rotation.x = Math.PI / 2; wing.position.y = 2.75; g.add(wing);
-  const stripe = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, side: THREE.DoubleSide }));
-  stripe.rotation.x = Math.PI / 2; stripe.position.y = 2.74; stripe.scale.set(0.35, 1, 1); g.add(stripe);
-  const barMat = cmat('#2b2f36', 0.5, 0.5);
-  part(g, 0.04, 0.9, 0.04, 0.35, 2.3, 0.05, barMat); part(g, 0.04, 0.9, 0.04, -0.35, 2.3, 0.05, barMat); part(g, 0.8, 0.04, 0.04, 0, 1.86, 0.05, barMat);
-  g.traverse(n => { if (n.isMesh) n.castShadow = true; });
-  return g;
-}
-function makeTag(text) {
-  const c = document.createElement('canvas'); c.width = 256; c.height = 64;
-  const g = c.getContext('2d');
-  g.font = 'bold 30px Segoe UI, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  const w = Math.min(250, g.measureText(text).width + 24);
-  g.fillStyle = 'rgba(10,14,12,0.6)'; g.beginPath(); g.roundRect(128 - w / 2, 10, w, 44, 12); g.fill();
-  g.fillStyle = '#fff'; g.fillText(text, 128, 33);
-  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: true, transparent: true }));
-  s.scale.set(1.6, 0.4, 1);
-  return s;
 }
 
 /* ---------------- effects ---------------- */

@@ -2,12 +2,11 @@
 import * as THREE from 'three';
 import { SIZE, TICK, DT, CELL, GN, MAT, WEAPONS, RARITY, AMMO, AMMO_KEYS, MEDS, MED_KEYS, ITEM_MED, STATES, ZONE, EYE, CROUCH_EYE,
   generateWorld, moveFighter, raycast, rayFighter, findInteract, dirFromYawPitch, angDiff, terrainH, riverX } from '/shared/sim.js';
-import { CharacterView } from './render.js';
+import { CharacterView, GUN_INFO } from './characters.js';
 import { gunIcon } from './hud.js';
 
 const stateOf = flags => STATES[(flags >> 1) & 7];
 const SURF = { [MAT.WOOD]: 'wood', [MAT.METAL]: 'metal', [MAT.PAINT]: 'metal', [MAT.TRIM]: 'metal', [MAT.GRASS]: 'grass', [MAT.CROP]: 'grass', [MAT.DIRT]: 'dirt' };
-const MUZZLE = { smg: -0.48, shotgun: -0.84, rifle: -0.8, sniper: -1.06 };
 const v3 = new THREE.Vector3();
 
 export class Game {
@@ -152,7 +151,7 @@ export class Game {
       return [p.x, p.y + 1.45, p.z];
     }
     v.root.updateMatrixWorld(true);
-    v3.set(0, 0.04, MUZZLE[k] || -0.6);
+    v3.fromArray((GUN_INFO[k] || GUN_INFO.rifle).muzzle);
     v.gun.localToWorld(v3);
     return [v3.x, v3.y, v3.z];
   }
