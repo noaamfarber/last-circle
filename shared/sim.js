@@ -8,6 +8,7 @@
 // =====================================================================
 
 export const SIZE = 720, TICK = 30, DT = 1 / TICK, CELL = 8, GN = SIZE / CELL;
+export const HC = 4, HN = SIZE / HC; // terrain heightfield: 4 m cells
 export const NRES = 0.5, NN = SIZE / NRES, HIST = 40;
 export const PLAYER_R = 0.4, PLAYER_H = 1.8, CROUCH_H = 1.2, EYE = 1.6, CROUCH_EYE = 1.05, STEP = 0.42;
 export const GRAVITY = 22, JUMP_V = 7.4;
@@ -96,9 +97,15 @@ export function riverX(W, z) {
 }
 export function terrainH(W, x, z) {
   const r = W.river, d = Math.abs(x - riverX(W, z));
-  if (d >= r.hw) return 0;
-  const q = d / r.hw;
-  return -r.depth * (1 - q * q);
+  if (d < r.hw) { const q = d / r.hw; return -r.depth * (1 - q * q); }
+  const H = W.hgt;
+  if (!H) return 0;
+  const fx = x / HC, fz = z / HC, i = Math.floor(fx), j = Math.floor(fz);
+  if (i < 0 || j < 0 || i >= HN || j >= HN) return 0;
+  const u = fx - i, v = fz - j, k = j * (HN + 1) + i, a = H[k], b = H[k + 1], c = H[k + HN + 1];
+  if (u + v <= 1) return a + (b - a) * u + (c - a) * v;
+  const e = H[k + HN + 2];
+  return e + (c - e) * (1 - u) + (b - e) * (1 - v);
 }
 export function groundAt(W, x, z, maxY) {
   let g = terrainH(W, x, z);
@@ -195,7 +202,29 @@ function rayCyl(ox, oy, oz, dx, dy, dz, c, maxT) {
 // Ray vs static world (boxes, cylinders, ground/riverbed). d must be normalized.
 export function raycast(W, ox, oy, oz, dx, dy, dz, maxT) {
   let best = maxT, hit = false, nx = 0, ny = 1, nz = 0;
-  if (dy < -1e-6) {
+  if (W.hgt && W.hmax > 0.05) {
+    // march only the part of the ray that is below the highest hill
+    const top = W.hmax + 0.05;
+    let t0 = 0, t1 = best;
+    if (oy > top) { if (dy < -1e-6) t0 = (oy - top) / -dy; else t1 = -1; }
+    else if (dy > 1e-6) t1 = Math.min(t1, (top - oy) / dy);
+    if (t1 >= t0) {
+      let tp = t0, hp = oy + dy * tp - terrainH(W, ox + dx * tp, oz + dz * tp);
+      while (tp < t1) {
+        const tt = Math.min(tp + 1, t1), hh = oy + dy * tt - terrainH(W, ox + dx * tt, oz + dz * tt);
+        if (hh <= 0 && hp > 0) {
+          let a = tp, b = tt;
+          for (let k = 0; k < 7; k++) { const m = (a + b) / 2; if (oy + dy * m - terrainH(W, ox + dx * m, oz + dz * m) > 0) a = m; else b = m; }
+          best = b; hit = true;
+          const px = ox + dx * b, pz = oz + dz * b;
+          const gx = terrainH(W, px + 0.5, pz) - terrainH(W, px - 0.5, pz), gz = terrainH(W, px, pz + 0.5) - terrainH(W, px, pz - 0.5), l = Math.hypot(gx, 1, gz);
+          nx = -gx / l; ny = 1 / l; nz = -gz / l;
+          break;
+        }
+        tp = tt; hp = hh;
+      }
+    }
+  } else if (dy < -1e-6) {
     let t = -oy / dy;
     if (t >= 0 && t < best) {
       const th = terrainH(W, ox + dx * t, oz + dz * t);
@@ -358,7 +387,8 @@ function buildNav(W) {
   const inf = 0.32;
   for (const b of W.boxes) { if (b.y1 <= STEP + 0.02 || b.y0 >= 1.6) continue; mark(b.x0 - inf, b.z0 - inf, b.x1 + inf, b.z1 + inf, 1); }
   for (const c of W.cyls) {
-    if (c.y1 <= STEP + 0.02 || c.y0 >= 1.6) continue;
+    const gb = Math.max(0, terrainH(W, c.x, c.z));
+    if (c.y1 - gb <= STEP + 0.02 || c.y0 - gb >= 1.6) continue;
     const rr = c.r + inf;
     const i0 = Math.max(0, Math.ceil((c.x - rr) / NRES - 0.5)), i1 = Math.min(NN - 1, Math.floor((c.x + rr) / NRES - 0.5));
     const j0 = Math.max(0, Math.ceil((c.z - rr) / NRES - 0.5)), j1 = Math.min(NN - 1, Math.floor((c.z + rr) / NRES - 0.5));
@@ -1206,6 +1236,65 @@ export function generateWorld(seed, opts = {}) {
   scatter(SIZE / 2, SIZE / 2, SIZE * 0.7, 115, 1.0, (x, z) => loot(x, 0, z, 0));
   scatter(SIZE / 2, SIZE / 2, SIZE * 0.7, 14, 1.5, (x, z) => chest(x, 0, z, R.int(0, 3)));
 
+  /* ---------------- terrain: rolling hills in the wild, flat near anything built ---------------- */
+  {
+    const FN = SIZE / 2, flat = new Uint8Array(FN * FN); // 2 m cells
+    const fm = (x0, z0, x1, z1) => {
+      const i0 = Math.max(0, Math.floor(x0 / 2)), i1 = Math.min(FN - 1, Math.floor(x1 / 2)), j0 = Math.max(0, Math.floor(z0 / 2)), j1 = Math.min(FN - 1, Math.floor(z1 / 2));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) flat[j * FN + i] = 1;
+    };
+    for (const b of W.boxes) fm(b.x0 - 1, b.z0 - 1, b.x1 + 1, b.z1 + 1);
+    for (const v of W.vis) if (v.y0 < 0.3) fm(v.x0 - 1, v.z0 - 1, v.x1 + 1, v.z1 + 1);
+    for (const r of W.roads) fm(r.x0 - 2, r.z0 - 2, r.x1 + 2, r.z1 + 2);
+    for (const f of W.fields) fm(f.x0 - 2, f.z0 - 2, f.x1 + 2, f.z1 + 2);
+    for (const c of W.cyls) if (c.r > 2) fm(c.x - c.r - 2, c.z - c.r - 2, c.x + c.r + 2, c.z + c.r + 2);
+    for (const d of W.doors) fm(d.x - 3, d.z - 3, d.x + 3, d.z + 3);
+    for (let j = 0; j < FN; j++) { const z = j * 2 + 1, rx = riverX(W, z); fm(rx - W.river.hw - 6, z - 1, rx + W.river.hw + 6, z + 1); }
+    fm(0, 0, SIZE, 36); fm(0, SIZE - 36, SIZE, SIZE); fm(0, 0, 36, SIZE); fm(SIZE - 36, 0, SIZE, SIZE);
+    // chamfer distance (3 / 4 weights) to the nearest flat cell
+    const D = new Int32Array(FN * FN);
+    for (let i = 0; i < D.length; i++) D[i] = flat[i] ? 0 : 1000000;
+    for (let j = 0; j < FN; j++) for (let i = 0; i < FN; i++) {
+      const k = j * FN + i; let d = D[k];
+      if (i > 0) d = Math.min(d, D[k - 1] + 3);
+      if (j > 0) { d = Math.min(d, D[k - FN] + 3); if (i > 0) d = Math.min(d, D[k - FN - 1] + 4); if (i < FN - 1) d = Math.min(d, D[k - FN + 1] + 4); }
+      D[k] = d;
+    }
+    for (let j = FN - 1; j >= 0; j--) for (let i = FN - 1; i >= 0; i--) {
+      const k = j * FN + i; let d = D[k];
+      if (i < FN - 1) d = Math.min(d, D[k + 1] + 3);
+      if (j < FN - 1) { d = Math.min(d, D[k + FN] + 3); if (i < FN - 1) d = Math.min(d, D[k + FN + 1] + 4); if (i > 0) d = Math.min(d, D[k + FN - 1] + 4); }
+      D[k] = d;
+    }
+    // value noise from an integer lattice hash (bit-exact on every engine)
+    const hsh = (ix, iz, o) => { let h = Math.imul(ix, 73856093) ^ Math.imul(iz, 19349663) ^ Math.imul(o + (seed | 0), 83492791); h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967296; };
+    const vn = (x, z, cell, o) => {
+      const fx = x / cell, fz = z / cell, ix = Math.floor(fx), iz = Math.floor(fz);
+      let u = fx - ix, v = fz - iz; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
+      const a = hsh(ix, iz, o), b = hsh(ix + 1, iz, o), c = hsh(ix, iz + 1, o), d = hsh(ix + 1, iz + 1, o);
+      return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+    };
+    const HV = HN + 1, H = new Float32Array(HV * HV);
+    let hmax = 0, hsum = 0;
+    for (let j = 0; j <= HN; j++) for (let i = 0; i <= HN; i++) {
+      const x = i * HC, z = j * HC, fi = Math.min(FN - 1, Math.floor(x / 2)), fj = Math.min(FN - 1, Math.floor(z / 2));
+      let m = (D[fj * FN + fi] * 2 / 3 - 6) / 26;
+      if (m <= 0) continue;
+      if (m > 1) m = 1;
+      m = m * m * (3 - 2 * m);
+      let n = (vn(x, z, 110, 1) * 0.62 + vn(x, z, 46, 2) * 0.3 + vn(x, z, 19, 3) * 0.08 - 0.36) / 0.64;
+      if (n <= 0) continue;
+      const v = Math.round(m * n * n * 19 * 100) / 100;
+      H[j * HV + i] = v;
+      if (v > hmax) hmax = v;
+      hsum = (hsum + Math.round(v * 100) * ((i + j * 7) % 13 + 1)) % 1000003;
+    }
+    W.hgt = H; W.hmax = hmax; W.hsum = hsum;
+    for (const c of W.cyls) { const h = terrainH(W, c.x, c.z); if (h > 0.005) { c.y0 = r3(c.y0 + h); c.y1 = r3(c.y1 + h); } }
+    for (const it of W.items) if (it.y < 0.01) { const h = terrainH(W, it.x, it.z); if (h > 0.005) it.y = r3(h); }
+    for (const c of W.chests) if (c.y < 0.01) { const h = terrainH(W, c.x, c.z); if (h > 0.005) c.y = r3(h); }
+  }
+
   /* ---------------- finalize: collision grid (+ nav) ---------------- */
   W.colliders = [];
   for (const b of W.boxes) { b.i = W.colliders.length; W.colliders.push(b); }
@@ -1221,7 +1310,7 @@ export function generateWorld(seed, opts = {}) {
   for (const c of W.cyls) ins(c, c.x - c.r, c.z - c.r, c.x + c.r, c.z + c.r);
   let sum = 0;
   for (let i = 0; i < W.boxes.length; i++) { const b = W.boxes[i]; sum = (sum + (b.x0 + b.y0 * 3 + b.z0 * 7 + b.x1 * 11 + b.y1 * 13 + b.z1 * 17) * ((i % 7) + 1)) % 1000003; }
-  W.checksum = W.boxes.length + ':' + W.items.length + ':' + sum.toFixed(3);
+  W.checksum = W.boxes.length + ':' + W.items.length + ':' + sum.toFixed(3) + ':' + W.hsum;
   if (opts.nav) buildNav(W);
   return W;
 }
@@ -1749,7 +1838,7 @@ export class Match {
      BOT AI
      ================================================================= */
   botWants(f, it) {
-    if (it.y > 1.0) return false;
+    if (it.y - Math.max(0, terrainH(this.W, it.x, it.z)) > 1.0) return false;
     if (it.kind === 'w') {
       for (const s of f.slots) if (!s) return true;
       let worst = Infinity; for (const s of f.slots) worst = Math.min(worst, wScore(s));
@@ -1811,7 +1900,7 @@ export class Match {
       if (d < ld && this.botWants(f, it)) { ld = d; ai.loot = it; }
     }
     for (const c of this.chests.values()) {
-      if (c.open || c.y > 1.0) continue;
+      if (c.open || c.y - Math.max(0, terrainH(W, c.x, c.z)) > 1.0) continue;
       const dx = c.x - f.x, dz = c.z - f.z, d = (dx * dx + dz * dz) * 0.6;
       if (d < ld) { ld = d; ai.loot = c; }
     }
@@ -1825,7 +1914,7 @@ export class Match {
   }
   navDir(f, gx, gz) {
     const ai = f.ai, W = this.W;
-    if (f.y > 1.5 || !W.nav) { const dx = gx - f.x, dz = gz - f.z, d = Math.hypot(dx, dz); return d > 0.3 ? [dx / d, dz / d] : [0, 0]; }
+    if (f.y - Math.max(0, terrainH(W, f.x, f.z)) > 1.5 || !W.nav) { const dx = gx - f.x, dz = gz - f.z, d = Math.hypot(dx, dz); return d > 0.3 ? [dx / d, dz / d] : [0, 0]; }
     if (!ai.path || ai.repathT <= 0 || Math.hypot(ai.pgx - gx, ai.pgz - gz) > 4) {
       ai.pgx = gx; ai.pgz = gz; ai.repathT = rand(2.5, 4);
       if (navLine(W, f.x, f.z, gx, gz)) { ai.path = [[gx, gz]]; ai.pi = 0; }
