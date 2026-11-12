@@ -1,5 +1,5 @@
 // DOM HUD: vitals, weapon slots with per-gun SVG icons, heals, ammo, kill feed, minimap, big map, prompts.
-import { SIZE, WEAPONS, RARITY, AMMO, AMMO_KEYS, MEDS, MED_KEYS, ZONE, riverX, MAT } from '/shared/sim.js';
+import { SIZE, WEAPONS, RARITY, AMMO, AMMO_KEYS, MEDS, MED_KEYS, ZONE, riverX, terrainH, MAT } from '/shared/sim.js';
 
 /* ---------- icons (side silhouettes, viewBox 0 0 120 40) ---------- */
 const GUN_SVG = {
@@ -191,6 +191,18 @@ export class HUD {
     g.fillStyle = '#5b9140'; g.fillRect(12, 12, SIZE - 24, SIZE - 24);
     g.fillStyle = 'rgba(0,0,0,0.05)';
     for (let i = 0; i < 400; i++) { g.beginPath(); g.arc(Math.random() * SIZE, Math.random() * SIZE, 4 + Math.random() * 14, 0, 7); g.fill(); }
+    if (W.hgt) { // hillshade (light from the north-west) so high ground reads on the map
+      const HS = SIZE / 2, hc = document.createElement('canvas'); hc.width = hc.height = HS;
+      const hg = hc.getContext('2d'), im = hg.createImageData(HS, HS), d = im.data;
+      for (let j = 0; j < HS; j++) for (let i = 0; i < HS; i++) {
+        const x = i * 2 + 1, z = j * 2 + 1, h = terrainH(W, x, z);
+        if (h < 0.05) continue;
+        const lit = terrainH(W, x + 2, z + 2) - terrainH(W, x - 2, z - 2), k = (j * HS + i) * 4, a = Math.min(0.6, Math.abs(lit) * 0.16) + Math.min(0.12, h * 0.012);
+        if (lit >= 0) { d[k] = 250; d[k + 1] = 246; d[k + 2] = 190; } else { d[k] = 12; d[k + 1] = 34; d[k + 2] = 14; }
+        d[k + 3] = Math.round(a * 255);
+      }
+      hg.putImageData(im, 0, 0); g.imageSmoothingEnabled = true; g.drawImage(hc, 0, 0, SIZE, SIZE);
+    }
     g.fillStyle = '#2f80a8';
     for (let z = 0; z < SIZE; z += 1) { const x = riverX(W, z); g.fillRect(x - W.river.hw, z, W.river.hw * 2, 1.2); }
     g.fillStyle = '#c7a548'; for (const f of W.fields) g.fillRect(f.x0, f.z0, f.x1 - f.x0, f.z1 - f.z0);

@@ -291,7 +291,7 @@ export class Renderer {
     this.scene.fog.far = q === 'low' ? 520 : 760;
     if (this.aoPass) this.aoPass.enabled = q === 'high';
     if (this.bloomPass) this.bloomPass.enabled = q !== 'low';
-    if (this.grass) this.grass.visible = q !== 'low';
+    if (this.grass) { this.grass.visible = q !== 'low'; this.grass.geometry.setDrawRange(0, q === 'high' ? this.grassFull : this.grassMed); }
     this.resize();
   }
   resize() {
@@ -534,26 +534,12 @@ export class Renderer {
     set(0, 0, N, 15, 0); set(0, N - 15, N, N, 0); set(0, 0, 15, N, 0); set(N - 15, 0, N, N, 0);
     const tex = new THREE.DataTexture(mask, N, N, THREE.RedFormat, THREE.UnsignedByteType);
     tex.magFilter = tex.minFilter = THREE.LinearFilter; tex.needsUpdate = true;
-    const TILE = 92, COUNT = 48000, BL = 3, FLW = 5200, NV = COUNT * BL * 3 + FLW * 15;
+    // fine curved blades in tufts (indexed, 5 verts / 3 tris each); flowers come first so a draw-range prefix keeps them
+    const TILE = 92, COUNT = 92000, BL = 3, FLW = 5200, NVF = FLW * 15, NV = NVF + COUNT * BL * 5;
     const pos = new Float32Array(NV * 3), base = new Float32Array(NV * 2), tip = new Float32Array(NV), colr = new Float32Array(NV * 3);
-    const cb = new THREE.Color(), ct = new THREE.Color();
-    let v = 0;
-    for (let t = 0; t < COUNT; t++) {
-      const bx = Math.random() * TILE, bz = Math.random() * TILE, hue = Math.random();
-      cb.setHSL(0.27 + hue * 0.05, 0.55, 0.15 + hue * 0.05); ct.setHSL(0.25 + hue * 0.06, 0.5, 0.33 + hue * 0.1);
-      for (let b = 0; b < BL; b++) {
-        const a = Math.random() * Math.PI * 2, w = 0.035 + Math.random() * 0.03, h = 0.28 + Math.random() * 0.42;
-        const ox = (Math.random() - 0.5) * 0.25, oz = (Math.random() - 0.5) * 0.25, lx = Math.cos(a) * w, lz = Math.sin(a) * w;
-        const lean = (Math.random() - 0.5) * 0.18, tx = ox + Math.cos(a + 1.57) * lean, tz = oz + Math.sin(a + 1.57) * lean;
-        const verts = [[ox - lx, 0, oz - lz, 0], [ox + lx, 0, oz + lz, 0], [tx, h, tz, 1]];
-        for (const q of verts) {
-          pos[v * 3] = q[0]; pos[v * 3 + 1] = q[1]; pos[v * 3 + 2] = q[2];
-          base[v * 2] = bx; base[v * 2 + 1] = bz; tip[v] = q[3];
-          const c = q[3] ? ct : cb; colr[v * 3] = c.r; colr[v * 3 + 1] = c.g; colr[v * 3 + 2] = c.b;
-          v++;
-        }
-      }
-    }
+    const idx = new Uint32Array(NVF + COUNT * BL * 9);
+    const cb = new THREE.Color(), ct = new THREE.Color(), cm = new THREE.Color();
+    let v = 0, ii = 0;
     // wildflowers: a stem plus two crossed petal diamonds, clustered in patches
     const FLC = [0xf4f1e6, 0xf2cf3a, 0x9b6fd0, 0xe0607a, 0x6f8fe0, 0xe8a04a].map(h => new THREE.Color(h)), stemC = new THREE.Color(0x3f6a2a);
     const put = (x, y, z, bx0, bz0, t, c) => { pos[v * 3] = x; pos[v * 3 + 1] = y; pos[v * 3 + 2] = z; base[v * 2] = bx0; base[v * 2 + 1] = bz0; tip[v] = t; colr[v * 3] = c.r; colr[v * 3 + 1] = c.g; colr[v * 3 + 2] = c.b; v++; };
@@ -574,9 +560,32 @@ export class Renderer {
         put(-cx, h, -cz, fx, fz, 1, pc); put(cx, h, cz, fx, fz, 1, pc); put(0, h - r * 0.7, 0, fx, fz, 1, pc);
       }
     }
+    for (let k = 0; k < NVF; k++) idx[ii++] = k;
+    for (let t = 0; t < COUNT; t++) {
+      const bx = Math.random() * TILE, bz = Math.random() * TILE, hue = Math.random(), tall = 0.7 + Math.random() * 0.7, dryB = Math.random() < 0.1;
+      cb.setHSL(0.27 + hue * 0.05, 0.55, 0.13 + hue * 0.05);
+      if (dryB) ct.setHSL(0.15 + hue * 0.03, 0.45, 0.42); else ct.setHSL(0.24 + hue * 0.07, 0.52, 0.34 + hue * 0.12);
+      cm.copy(cb).lerp(ct, 0.55);
+      for (let b = 0; b < BL; b++) {
+        const a = Math.random() * Math.PI * 2, w = 0.013 + Math.random() * 0.015, h = (0.15 + Math.random() * 0.27) * tall;
+        const ox = (Math.random() - 0.5) * 0.3, oz = (Math.random() - 0.5) * 0.3, lx = Math.cos(a) * w, lz = Math.sin(a) * w;
+        const lean = (Math.random() - 0.5) * h * 1.1, nx = Math.cos(a + 1.57) * lean, nz = Math.sin(a + 1.57) * lean, v0 = v;
+        const verts = [[ox - lx, 0, oz - lz, 0, cb], [ox + lx, 0, oz + lz, 0, cb], [ox + nx * 0.28 - lx * 0.62, h * 0.55, oz + nz * 0.28 - lz * 0.62, 0.3, cm], [ox + nx * 0.28 + lx * 0.62, h * 0.55, oz + nz * 0.28 + lz * 0.62, 0.3, cm], [ox + nx, h, oz + nz, 1, ct]];
+        for (const q of verts) {
+          pos[v * 3] = q[0]; pos[v * 3 + 1] = q[1]; pos[v * 3 + 2] = q[2];
+          base[v * 2] = bx; base[v * 2 + 1] = bz; tip[v] = q[3];
+          colr[v * 3] = q[4].r; colr[v * 3 + 1] = q[4].g; colr[v * 3 + 2] = q[4].b;
+          v++;
+        }
+        idx[ii++] = v0; idx[ii++] = v0 + 1; idx[ii++] = v0 + 3; idx[ii++] = v0; idx[ii++] = v0 + 3; idx[ii++] = v0 + 2; idx[ii++] = v0 + 2; idx[ii++] = v0 + 3; idx[ii++] = v0 + 4;
+      }
+    }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aBase', new THREE.BufferAttribute(base, 2));
     g.setAttribute('aTip', new THREE.BufferAttribute(tip, 1)); g.setAttribute('color', new THREE.BufferAttribute(colr, 3));
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    this.grassFull = idx.length; this.grassMed = NVF + Math.floor(COUNT * 0.45) * BL * 9;
+    g.setDrawRange(0, this.quality === 'high' ? this.grassFull : this.grassMed);
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
     const hv = HN + 1, hd = new Uint16Array(hv * hv);
     for (let i = 0; i < hd.length; i++) hd[i] = THREE.DataUtils.toHalfFloat(W.hgt ? W.hgt[i] : 0);
@@ -590,13 +599,19 @@ export class Renderer {
         .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0.0, 1.0, 0.0);')
         .replace('#include <begin_vertex>', `vec2 wp = uCam + mod(aBase - uCam + uTile * 0.5, uTile) - uTile * 0.5;
           float m = texture2D(uMask, wp / uSize).r;
-          float s = m * (1.0 - smoothstep(uTile * 0.24, uTile * 0.48, length(wp - uCam)));
+          float gd = length(wp - uCam);
+          float s = m * (1.0 - smoothstep(uTile * 0.24, uTile * 0.48, gd));
           s = s < 0.1 ? 0.0 : s;
+          // meadow patches: taller, greener grass in some places, shorter and drier in others
+          float pv = sin(wp.x * 0.045 + sin(wp.y * 0.031) * 2.0) * cos(wp.y * 0.052 + sin(wp.x * 0.027) * 1.7);
+          s *= 0.7 + 0.45 * smoothstep(-0.6, 0.7, pv);
+          vColor.rgb = mix(vColor.rgb, vColor.rgb * vec3(1.3, 1.1, 0.55), smoothstep(0.15, 0.85, -pv) * 0.55);
+          float gw = 1.0 + gd * 0.06; // widen far blades so the field keeps its body
           float wind = sin(uTime * 1.7 + wp.x * 0.11 + wp.y * 0.07) * 0.6 + sin(uTime * 2.9 + wp.x * 0.37 - wp.y * 0.23) * 0.25;
           float gh = texture2D(uHgt, (wp / 4.0 + 0.5) / uHv).r;
-          vec3 transformed = vec3(wp.x + position.x * s + wind * 0.13 * aTip * s, position.y * s + gh, wp.y + position.z * s + wind * 0.07 * aTip * s);`);
+          vec3 transformed = vec3(wp.x + position.x * s * gw + wind * 0.1 * aTip * s, position.y * s + gh, wp.y + position.z * s * gw + wind * 0.055 * aTip * s);`);
     };
-    mat.customProgramCacheKey = () => 'grass-v1';
+    mat.customProgramCacheKey = () => 'grass-v2';
     const mesh = this.grass = new THREE.Mesh(g, mat);
     mesh.frustumCulled = false; mesh.receiveShadow = true; mesh.userData.noAO = true;
     mesh.visible = this.quality !== 'low';
@@ -703,22 +718,24 @@ export class Renderer {
     const OAK = [[0.74, 0, 0.02, 0], [0.58, 0.56, 0.12, 0.22], [0.55, -0.52, 0.06, -0.3], [0.5, 0.1, 0.48, -0.42], [0.47, -0.22, 0.44, 0.44], [0.43, 0.36, -0.22, -0.52], [0.4, -0.38, -0.2, 0.5], [0.36, 0.05, 0.78, 0.05]];
     const BUSH = [[0.7, 0, 0.42, 0], [0.52, 0.48, 0.32, 0.1], [0.48, -0.42, 0.3, -0.18], [0.42, 0.05, 0.36, 0.5]];
     const darken = (g, k) => { const C = g.attributes.color; for (let i = 0; i < C.count; i++) C.setXYZ(i, C.getX(i) * k, C.getY(i) * k, C.getZ(i) * k); return g; };
-    const coreGeo = (specs, sy) => darken(mergeGeometries(specs.map(b => blob(b[0] * 0.5, b[1], b[2], b[3], 1, sy))), 0.4);
-    const cardGeo = (specs, sy, dens, lo, vs = 1, cap = 9) => {
+    const coreGeo = (specs, sy) => darken(mergeGeometries(specs.map(b => blob(b[0] * 0.46, b[1], b[2], b[3], 1, sy))), 0.34);
+    const cardGeo = (specs, sy, dens, lo, vs = 1, cap = 9, inner = true) => {
       let sd = 4711; const rr = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
       let y0 = 1e9, y1 = -1e9; for (const b of specs) { const q = b[4] || sy; y0 = Math.min(y0, b[2] - b[0] * q); y1 = Math.max(y1, b[2] + b[0] * q); }
       const ym = (y0 + y1) / 2, pos = [], nor = [], uv = [], col = [], Q = [[-1, -1, 0, 0], [1, -1, 1, 0], [1, 1, 1, 1], [-1, -1, 0, 0], [1, 1, 1, 1], [-1, 1, 0, 1]];
       for (const [r, bx, by, bz, bs] of specs) {
         const hb = Math.min(r, cap), n = Math.max(6, Math.round(dens * r * r * (r / hb) * (r / hb))), bsy = bs || sy;
-        for (let i = 0; i < n; i++) {
-          const cy = 1 - (i + 0.5) / n * 1.96, sr = Math.sqrt(Math.max(0, 1 - cy * cy)), a = i * 2.39996 + rr() * 0.6;
-          const dx = Math.cos(a) * sr, dz = Math.sin(a) * sr, rad = r * (0.84 + rr() * 0.24);
+        const nIn = inner ? Math.round(n * 0.5) : 0;
+        for (let i0 = 0; i0 < n + nIn; i0++) {
+          const deep = i0 >= n, i = deep ? i0 - n : i0, nn = deep ? nIn : n;
+          const cy = 1 - (i + 0.5) / nn * 1.96, sr = Math.sqrt(Math.max(0, 1 - cy * cy)), a = i * 2.39996 + rr() * 0.6 + (deep ? 1.3 : 0);
+          const dx = Math.cos(a) * sr, dz = Math.sin(a) * sr, rad = r * (deep ? 0.58 + rr() * 0.14 : 0.84 + rr() * 0.24);
           const cx = bx + dx * rad, cyy = by + cy * rad * bsy, cz = bz + dz * rad;
           let nx = dx + (rr() - 0.5) * 0.8, ny = cy + (rr() - 0.5) * 0.8, nz = dz + (rr() - 0.5) * 0.8, l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
           let ux = -nz, uz = nx; l = Math.hypot(ux, uz); if (l < 0.01) { ux = 1; uz = 0; l = 1; } ux /= l; uz /= l;
           const vx = ny * uz, vy = nz * ux - nx * uz, vz = -ny * ux, ang = rr() * 6.283, ca = Math.cos(ang), sa = Math.sin(ang);
           const ax = ux * ca + vx * sa, ay = vy * sa, az = uz * ca + vz * sa, ex = vx * ca - ux * sa, ey = vy * ca, ez = vz * ca - uz * sa;
-          const hs = hb * (0.4 + rr() * 0.22), shade = (0.82 + rr() * 0.3) * (lo + (1 - lo) * clamp01((cyy - y0) / (y1 - y0)));
+          const hs = hb * (0.4 + rr() * 0.22), shade = (deep ? 0.6 : 1) * (0.82 + rr() * 0.3) * (lo + (1 - lo) * clamp01((cyy - y0) / (y1 - y0)));
           for (const [su, sv, tu, tv] of Q) {
             const px = cx + (ax * su + ex * sv) * hs, py = cyy + (ay * su + ey * sv) * hs * vs, pz = cz + (az * su + ez * sv) * hs;
             pos.push(px, py, pz); uv.push(tu, tv); col.push(shade * 0.95, shade, shade * 0.86);
@@ -748,7 +765,7 @@ export class Renderer {
     };
     const pineGeo = darken(mergeGeometries([skirt(0.5, 0.34, 0.27), skirt(0.44, 0.34, 0.4), skirt(0.36, 0.34, 0.53), skirt(0.27, 0.32, 0.66), skirt(0.15, 0.28, 0.8)]), 0.4);
     const PINE = [[0.86, 0, 0.2, 0, 0.17], [0.72, 0, 0.34, 0, 0.2], [0.58, 0, 0.48, 0, 0.23], [0.45, 0, 0.61, 0, 0.26], [0.32, 0, 0.74, 0, 0.3], [0.2, 0, 0.87, 0, 0.36], [0.1, 0, 0.98, 0, 0.5]];
-    const pineCards = cardGeo(PINE, 0.25, 40, 0.6, 0.6, 0.42);
+    const pineCards = cardGeo(PINE, 0.25, 40, 0.6, 0.6, 0.42, false);
     const trunkGeo = new THREE.CylinderGeometry(0.15, 0.24, 1, 9, 5);
     { const P = trunkGeo.attributes.position; for (let i = 0; i < P.count; i++) { const y = P.getY(i) + 0.5, a = Math.atan2(P.getZ(i), P.getX(i)), f = 1 + Math.pow(Math.max(0, 1 - y * 4), 2) * 0.9 + Math.sin(y * 9 + a * 3) * 0.04; P.setXYZ(i, P.getX(i) * f + Math.sin(y * 3) * 0.03, y, P.getZ(i) * f); } trunkGeo.computeVertexNormals(); }
     const rockGeo = new THREE.IcosahedronGeometry(1, 2);

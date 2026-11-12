@@ -585,7 +585,7 @@ export function generateWorld(seed, opts = {}) {
   /* ---------------- roads ---------------- */
   const road = (x0, z0, x1, z1, ax) => {
     if (x1 - x0 < 0.5 || z1 - z0 < 0.5) return;
-    vis(x0, 0, z0, x1, 0.03, z1, MAT.ASPHALT, 0x3d3f42, 1);
+    vis(x0, 0, z0, x1, 0.03, z1, MAT.ASPHALT, 0x56585c, 1);
     W.roads.push({ x0: r3(x0), z0: r3(z0), x1: r3(x1), z1: r3(z1), ax });
     occMark(x0 - 1, z0 - 1, x1 + 1, z1 + 1);
   };
@@ -1044,7 +1044,7 @@ export function generateWorld(seed, opts = {}) {
       } else if (type === 'shops') {
         shop(ix0 + 0.5, iz0 + 0.5, ix0 + 14, iz0 + 12.5, { side: 'n', ...houseColors() });
         shop(ix0 + 15, iz0 + 0.5, ix1 - 0.5, iz0 + 12.5, { side: 'n', ...houseColors() });
-        vis(ix0, 0.06, iz0 + 15, ix1, 0.075, iz1, MAT.ASPHALT, 0x4a4c50);
+        vis(ix0, 0.06, iz0 + 15, ix1, 0.075, iz1, MAT.ASPHALT, 0x5e6064);
         for (let k = 0; k < 4; k++) if (R.chance(0.7)) car(ix0 + 3.5 + k * 7, iz0 + 21.5, false, R.pick(CARC));
         if (R.chance(0.6)) loot(cx + R.range(-8, 8), 0.075, iz0 + 16.5, 0);
       } else if (type === 'warehouse') {
