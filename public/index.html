@@ -55,6 +55,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .plist{display:flex;flex-direction:column;gap:6px;max-height:240px;overflow:auto;margin:10px 0}
 .plist div{display:flex;justify-content:space-between;background:rgba(255,255,255,.05);padding:8px 12px;border-radius:9px}
 .tag{font-size:11px;color:#2a1c00;background:var(--accent);padding:2px 7px;border-radius:6px;font-weight:800}
+.sharerow{display:flex;gap:8px;align-items:stretch}.sharerow .share{flex:1;min-width:0}.sharerow .btn{flex:0 0 auto;padding:8px 14px;font-size:13px;white-space:nowrap}
 .share{font-family:Consolas,monospace;font-size:13px;background:rgba(0,0,0,.35);padding:8px 10px;border-radius:8px;word-break:break-all;color:#cfe}
 
 #loading{background:radial-gradient(ellipse at center,#16201a,#070a08)}
@@ -255,7 +256,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 <div id="lobby" class="screen hidden">
   <div class="card">
     <div class="row" style="align-items:flex-start"><div><label class="f" style="margin-top:0">Room code</label><div class="code" id="lobCode">----</div></div><div style="text-align:right;flex:0 0 auto"><span class="tag" id="lobState">LOBBY</span></div></div>
-    <label class="f">Invite friends — they open</label><div class="share" id="lobShare"></div>
+    <label class="f">Invite friends — they open</label><div class="sharerow"><div class="share" id="lobShare"></div><button class="btn ghost" id="lobCopy" type="button">COPY LINK</button></div>
     <label class="f">Players</label><div class="plist" id="lobPlayers"></div>
     <div id="hostBox">
       <label class="chk"><input type="checkbox" id="lobBots"> Fill the match with bots</label>

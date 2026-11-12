@@ -76,6 +76,20 @@ class App {
     $('lobBots').onchange = sendSettings; $('lobDiff').onchange = sendSettings;
     $('lobBotN').oninput = () => { $('lobBotNV').textContent = $('lobBotN').value; };
     $('lobBotN').onchange = sendSettings;
+    $('lobCopy').onclick = async () => {
+      const link = this.shareLink; if (!link) return;
+      let ok = false;
+      try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(link); ok = true; } } catch (e) { /* fall through to the legacy path */ }
+      if (!ok) { // plain-http LAN pages have no clipboard API
+        const ta = document.createElement('textarea'); ta.value = link; ta.style.cssText = 'position:fixed;left:-999px;top:0;opacity:0';
+        document.body.appendChild(ta); ta.select();
+        try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+        ta.remove();
+      }
+      const b = $('lobCopy'); clearTimeout(this.copyT);
+      b.textContent = ok ? 'COPIED!' : 'COPY FAILED'; this.copyT = setTimeout(() => { b.textContent = 'COPY LINK'; }, 1600);
+      this.toast(ok ? 'Invite link copied — send it to your friends.' : 'Could not copy — select the link and copy it by hand.');
+    };
     const room = new URLSearchParams(location.search).get('room');
     if (room) { $('codeIn').value = room.toUpperCase().slice(0, 6); document.querySelector('.tabs button[data-tab="mp"]').click(); }
     document.addEventListener('click', e => { this.audio.init(); if (e.target && e.target.closest && e.target.closest('button')) this.audio.uiClick(); }, { capture: true });
@@ -141,6 +155,7 @@ class App {
     const isLocal = /^(localhost|127\.)/.test(location.hostname);
     const list = isLocal && lan.length ? lan : [here];
     $('lobShare').innerHTML = list.map(esc).join('<br>');
+    this.shareLink = list[0];
   }
   leaveRoom() { if (this.net) { this.net.send({ t: 'leave' }); this.net.close(); this.net = null; } this.lobbyMsg = null; this.shareFetched = false; this.screen('menu'); }
 
